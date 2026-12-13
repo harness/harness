@@ -68,6 +68,7 @@ var (
 		"aes256-gcm@openssh.com",
 	}
 	defaultKeyExchanges = []string{
+		"mlkem768x25519-sha256",
 		"curve25519-sha256",
 		"curve25519-sha256@libssh.org",
 		"ecdh-sha2-nistp256",
