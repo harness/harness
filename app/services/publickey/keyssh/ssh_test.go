@@ -122,7 +122,12 @@ func TestParse(t *testing.T) {
 	t.Run("certificates are not allowed", func(t *testing.T) {
 		signer := newSigner(t, "ed25519")
 		ca := newSigner(t, "ed25519")
-		cert := &ssh.Certificate{Key: signer.PublicKey(), CertType: ssh.UserCert, ValidBefore: ssh.CertTimeInfinity}
+		cert := &ssh.Certificate{
+			Key:             signer.PublicKey(),
+			CertType:        ssh.UserCert,
+			ValidPrincipals: []string{"user"},
+			ValidBefore:     ssh.CertTimeInfinity,
+		}
 		require.NoError(t, cert.SignCert(rand.Reader, ca))
 
 		_, err := Parse(ssh.MarshalAuthorizedKey(cert))
