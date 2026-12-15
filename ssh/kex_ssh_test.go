@@ -23,11 +23,33 @@ import (
 
 	"github.com/harness/gitness/app/api/controller/repo"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	gossh "golang.org/x/crypto/ssh"
 )
 
-func TestDefaultKeyExchangesPostQuantum(t *testing.T) {
+func TestDefaultKeyExchanges(t *testing.T) {
+	s := &Server{RepoCtrl: &repo.Controller{}}
+	require.NoError(t, s.sanitize())
+
+	require.NotEmpty(t, s.KeyExchanges)
+	assert.Equal(t, gossh.KeyExchangeMLKEM768X25519, s.KeyExchanges[0],
+		"the post-quantum hybrid should be preferred")
+	assert.Contains(t, s.KeyExchanges, "curve25519-sha256",
+		"classical key exchanges must still be offered to older clients")
+
+	assert.Contains(t, gossh.SupportedAlgorithms().KeyExchanges, gossh.KeyExchangeMLKEM768X25519,
+		"the pinned x/crypto must implement the post-quantum hybrid")
+}
+
+func TestConfiguredKeyExchangesOverrideDefaults(t *testing.T) {
+	s := &Server{RepoCtrl: &repo.Controller{}, KeyExchanges: []string{"curve25519-sha256"}}
+	require.NoError(t, s.sanitize())
+
+	assert.Equal(t, []string{"curve25519-sha256"}, s.KeyExchanges)
+}
+
+func TestPostQuantumKeyExchangeHandshake(t *testing.T) {
 	s := &Server{RepoCtrl: &repo.Controller{}}
 	require.NoError(t, s.sanitize())
 
@@ -43,7 +65,10 @@ func TestDefaultKeyExchangesPostQuantum(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer ln.Close()
+
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		c, aerr := ln.Accept()
 		if aerr != nil {
 			return
@@ -63,11 +88,12 @@ func TestDefaultKeyExchangesPostQuantum(t *testing.T) {
 
 	clientCfg := &gossh.ClientConfig{
 		User:            "u",
-		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		HostKeyCallback: gossh.FixedHostKey(signer.PublicKey()),
 		Timeout:         10 * time.Second,
-		Config:          gossh.Config{KeyExchanges: []string{"mlkem768x25519-sha256"}},
+		Config:          gossh.Config{KeyExchanges: []string{gossh.KeyExchangeMLKEM768X25519}},
 	}
 	cc, err := gossh.Dial("tcp", ln.Addr().String(), clientCfg)
 	require.NoError(t, err)
-	_ = cc.Close()
+	require.NoError(t, cc.Close())
+	<-done
 }
