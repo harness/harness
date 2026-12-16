@@ -30,10 +30,14 @@ On GitHub, Gitee, Gitea, Gogs, Bitbucket Cloud and Bitbucket Server, Drone keeps
 the meaning of existing URL-encoded repository config paths. Both
 `ci%20files/build.yml` and `ci files/build.yml` refer to a directory with a
 space. If the directory actually contains the characters `%20`, use the saved
-path `ci%2520files/build.yml`. GitLab uses the literal path. In Jsonnet imports,
-use literal repository filenames and `/` between directories. If an imported
-filename contains a backslash, rename the file. In saved config paths, spell
-directory separators as `/` and use paths without `.` or `..` segments.
+path `ci%2520files/build.yml`. GitLab uses the literal path. Use `/` for
+directory separators and avoid `.` and `..` segments in saved config paths.
+
+In Jsonnet imports, use literal repository filenames and `/` between
+directories. For a directory named `ci files`, use
+`import 'ci files/lib.libsonnet'`. An import with `ci%20files` looks for a
+directory literally named `ci%20files`. If an imported filename contains a
+backslash, rename the file.
 
 ## Building from source
 

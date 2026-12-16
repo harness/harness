@@ -87,7 +87,7 @@ func TestImporterRejectsPathsOutsideRepository(t *testing.T) {
 }
 
 func TestParseRepositoryFilenames(t *testing.T) {
-	for _, filename := range []string{"file#name%.libsonnet", "file?ref=other.libsonnet", "%2e%2e/secret.libsonnet"} {
+	for _, filename := range []string{"file#name%.libsonnet", "file?ref=other.libsonnet", "%2e%2e/secret.libsonnet", "ci files/shared.libsonnet", "ci%20files/shared.libsonnet"} {
 		t.Run(filename, func(t *testing.T) {
 			files := fileServiceFunc(func(_ context.Context, _ *core.User, repo, commit, ref, path string) (*core.File, error) {
 				if repo != "owner/repo" || commit != "commit" || path != filename {
@@ -136,12 +136,13 @@ func TestParseRepositoryImportsStaySupported(t *testing.T) {
 	}
 }
 
-func TestParseLeadingSlashRepositoryImports(t *testing.T) {
+func TestParseRepositoryImportPaths(t *testing.T) {
 	for _, tt := range []struct {
 		name, configPath, entryImport, wantPath string
 	}{
 		{"top-level", ".drone.jsonnet", "/shared.libsonnet", "shared.libsonnet"},
 		{"leading-slash-config", "/.drone.jsonnet", "shared.libsonnet", "shared.libsonnet"},
+		{"encoded-config", "ci%20files/.drone.jsonnet", "shared.libsonnet", "shared.libsonnet"},
 		{"nested", ".drone.jsonnet", "/.ci/pipeline.libsonnet", ".ci/shared.libsonnet"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

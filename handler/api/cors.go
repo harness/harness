@@ -145,9 +145,16 @@ func parsedOrigin(raw string, allowPath bool) httpOrigin {
 		return httpOrigin{}
 	}
 	host := u.Hostname()
+	// Browsers accept ASCII hostnames such as drone_server even when IDNA's
+	// DNS label checks reject them. Keep the fallback to domain characters.
 	if addr, err := netip.ParseAddr(host); err == nil {
 		host = addr.String()
-	} else if host, err = idna.Lookup.ToASCII(host); err != nil || host == "" {
+	} else if ascii, err := idna.Lookup.ToASCII(host); err == nil && ascii != "" {
+		host = ascii
+	} else if strings.ContainsFunc(host, func(r rune) bool {
+		return !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' ||
+			r == '.' || r == '-' || r == '_')
+	}) {
 		return httpOrigin{}
 	}
 	port := u.Port()

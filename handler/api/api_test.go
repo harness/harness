@@ -210,14 +210,17 @@ func TestHandlerSameOriginFromAlias(t *testing.T) {
 }
 
 func TestHandlerConfiguredPublicOrigin(t *testing.T) {
-	for _, tt := range []struct{ host, origin string }{
-		{"ci.example.com:8443/", "https://ci.example.com:8443"},
-		{"ci.example.com:8443/drone", "https://ci.example.com:8443"},
-		{"bücher.example", "https://xn--bcher-kva.example"},
-		{"[2001:db8::1]:443", "https://[2001:db8::1]"},
+	for _, tt := range []struct{ proto, host, origin string }{
+		{"https", "ci.example.com:8443/", "https://ci.example.com:8443"},
+		{"https", "ci.example.com:8443/drone", "https://ci.example.com:8443"},
+		{"https", "bücher.example", "https://xn--bcher-kva.example"},
+		{"https", "[2001:db8::1]:443", "https://[2001:db8::1]"},
+		{"http", "Drone_Server:8080", "http://drone_server:8080"},
+		{"https", "ab--cd.example.com", "https://ab--cd.example.com"},
+		{"https", "-x.example.com", "https://-x.example.com"},
 	} {
 		t.Run(tt.host, func(t *testing.T) {
-			system := &core.System{Proto: "https", Host: tt.host}
+			system := &core.System{Proto: tt.proto, Host: tt.host}
 			handler := browserSecurity(system)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 			r := httptest.NewRequest(http.MethodPost, "http://drone.internal/user", nil)
 			r.Header.Set("Origin", tt.origin)
