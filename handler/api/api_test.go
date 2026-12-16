@@ -140,6 +140,8 @@ func TestHandlerBrowserWriteProtection(t *testing.T) {
 		{"missing origin hostile referer", http.Header{"Referer": {"https://evil.example.com/form"}}, false, ""},
 		{"metadata cannot override referer", http.Header{"Sec-Fetch-Site": {"same-origin"}, "Referer": {"https://evil.example.com/form"}}, false, ""},
 		{"forwarded host cannot grant trust", http.Header{"Origin": {"https://evil.example.com"}, "X-Forwarded-Host": {"evil.example.com"}, "X-Forwarded-Proto": {"https"}}, false, ""},
+		{"alternate from a sibling site", http.Header{"Origin": {"https://alternate.example.com"}, "Sec-Fetch-Site": {"same-site"}}, false, ""},
+		{"alternate with inconsistent referer", http.Header{"Origin": {"https://alternate.example.com"}, "Sec-Fetch-Site": {"same-origin"}, "Referer": {"https://ci.example.com/settings"}}, false, ""},
 		{"bearer token cross origin", http.Header{"Origin": {"https://client.example.net"}, "Authorization": {"Bearer api-token"}}, true, ""},
 		{"legacy header token cross origin", http.Header{"Origin": {"https://client.example.net"}, "Authorization": {"api-token"}}, true, ""},
 		{"invalid token with valid cookie", http.Header{"Origin": {"https://client.example.net"}, "Authorization": {"Bearer invalid"}}, false, ""},
@@ -193,23 +195,46 @@ func TestHandlerBrowserWriteProtection(t *testing.T) {
 	}
 }
 
-func TestHandlerPublicOriginWithTrailingSlash(t *testing.T) {
-	system := &core.System{Proto: "https", Host: "ci.example.com:8443/"}
+func TestHandlerSameOriginFromAlias(t *testing.T) {
+	system := &core.System{Proto: "http", Host: "localhost:8080"}
 	handler := browserSecurity(system)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
-	r := httptest.NewRequest(http.MethodPost, "http://drone.internal/user", nil)
-	r.Header.Set("Origin", "https://ci.example.com:8443")
+	r := httptest.NewRequest(http.MethodPatch, "http://drone.internal/user", nil)
+	r.Header.Set("Origin", "https://ci.example.com")
+	r.Header.Set("Referer", "https://ci.example.com/settings")
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
-	if w.Code != http.StatusNoContent || w.Header().Get("Access-Control-Allow-Origin") != "https://ci.example.com:8443" {
-		t.Fatalf("configured origin was rejected: %d %v", w.Code, w.Header())
+	if w.Code != http.StatusNoContent || w.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("unexpected policy for an alias: %d %v", w.Code, w.Header())
 	}
-	if system.Host != "ci.example.com:8443/" {
-		t.Fatalf("system host changed: %q", system.Host)
+}
+
+func TestHandlerConfiguredPublicOrigin(t *testing.T) {
+	for _, tt := range []struct{ host, origin string }{
+		{"ci.example.com:8443/", "https://ci.example.com:8443"},
+		{"ci.example.com:8443/drone", "https://ci.example.com:8443"},
+		{"bücher.example", "https://xn--bcher-kva.example"},
+		{"[2001:db8::1]:443", "https://[2001:db8::1]"},
+	} {
+		t.Run(tt.host, func(t *testing.T) {
+			system := &core.System{Proto: "https", Host: tt.host}
+			handler := browserSecurity(system)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+			r := httptest.NewRequest(http.MethodPost, "http://drone.internal/user", nil)
+			r.Header.Set("Origin", tt.origin)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			if w.Code != http.StatusNoContent || w.Header().Get("Access-Control-Allow-Origin") != tt.origin {
+				t.Fatalf("configured origin was rejected: %d %v", w.Code, w.Header())
+			}
+			if system.Host != tt.host {
+				t.Fatalf("system host changed: %q", system.Host)
+			}
+		})
 	}
 }
 
 func TestHandlerFailsClosedWithoutPublicOrigin(t *testing.T) {
-	for _, system := range []*core.System{nil, {}, {Proto: "https"}, {Host: "ci.example.com"}, {Proto: "https", Host: "ci.example.com/path"}} {
+	for _, system := range []*core.System{nil, {}, {Proto: "https"}, {Host: "ci.example.com"}, {Proto: "https", Host: "invalid host"}} {
 		handler := browserSecurity(system)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }))
 		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodOptions} {
 			r := httptest.NewRequest(method, "http://drone.internal/user", nil)
@@ -248,6 +273,29 @@ func TestHandlerTokenPreflight(t *testing.T) {
 			allowed := w.Header().Get("Access-Control-Allow-Origin") == origin
 			if allowed != (headers == "Content-Type, authorization") {
 				t.Fatalf("unexpected preflight policy for %q: %v", headers, w.Header())
+			}
+		}
+	}
+}
+
+func TestHandlerQueryTokenPreflight(t *testing.T) {
+	controller := gomock.NewController(t)
+	users := mock.NewMockUserStore(controller)
+	users.EXPECT().FindToken(gomock.Any(), "valid").Return(&core.User{ID: 1, Hash: "valid"}, nil).AnyTimes()
+	users.EXPECT().FindToken(gomock.Any(), "invalid").Return(nil, sql.ErrNoRows).AnyTimes()
+	sessions := session.New(users, session.NewConfig("test-only-secret", time.Hour, true))
+	handler := (Server{Session: sessions, System: &core.System{Proto: "https", Host: "ci.example.com"}}).Handler()
+	for _, method := range []string{http.MethodPost, http.MethodPatch, http.MethodPut, http.MethodDelete} {
+		for _, token := range []string{"", "valid", "invalid"} {
+			r := httptest.NewRequest(http.MethodOptions, "http://drone.internal/user?access_token="+token, nil)
+			r.Header.Set("Origin", "https://client.example.net")
+			r.Header.Set("Access-Control-Request-Method", method)
+			r.Header.Set("Access-Control-Request-Headers", "content-type")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			allowed := w.Header().Get("Access-Control-Allow-Origin") == "https://client.example.net" && w.Header().Get("Access-Control-Allow-Methods") == method
+			if allowed != (token == "valid") {
+				t.Fatalf("unexpected preflight for %s with token %q: %v", method, token, w.Header())
 			}
 		}
 	}

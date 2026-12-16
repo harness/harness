@@ -13,20 +13,30 @@ After upgrading, sign in at the public URL and confirm that saving a repository
 setting works. If the UI loads but writes return HTTP 403, check the configured
 scheme, hostname and port against the public URL.
 
-Use the configured public URL for the Drone UI, including when an installation
-has additional hostnames. Dashboards on another origin must authenticate API
-requests with an API token in the `Authorization` header. Drone session cookies
-work for browser clients on the configured public origin.
+Browsers that send `Sec-Fetch-Site: same-origin` can write to the Drone API
+from the UI on the same hostname, including an alias. Browsers without Fetch
+Metadata need the configured public origin. Dashboards on a different origin
+must authenticate with an API token. Prefer the `Authorization` header.
 
-If a proxy sets `Referrer-Policy: no-referrer`, preserve `Sec-Fetch-Site`.
-Browsers that send `Origin: null` need to send `Sec-Fetch-Site: same-origin`
-for cookie-authenticated writes.
+`Referrer-Policy: no-referrer` can make a browser send `Origin: null` on a
+same-origin write. That request needs `Sec-Fetch-Site: same-origin` to use a
+session cookie. When supporting browsers without Fetch Metadata, such as Safari
+before 16.4, use `Referrer-Policy: same-origin` at Drone and at the proxy. This
+keeps referrer information on the Drone origin.
 
 ## Repository configuration paths
 
-Set the repository's configuration path to the actual path in the repository.
-If `ci%20files/build.yml` was saved to refer to `ci files/build.yml`, change the
-setting to `ci files/build.yml`. If the filename itself contains the characters
-`%20`, leave the setting as it is. This applies to previously encoded settings
-on GitHub, Gitee, Gitea, Gogs, Bitbucket Cloud and Bitbucket Server. GitLab path
-handling is unchanged. Verify any updated path by running a build that uses it.
+On GitHub, Gitee, Gitea, Gogs, Bitbucket Cloud and Bitbucket Server, Drone keeps
+the meaning of existing URL-encoded repository config paths. Both
+`ci%20files/build.yml` and `ci files/build.yml` refer to a directory with a
+space. If the directory actually contains the characters `%20`, use the saved
+path `ci%2520files/build.yml`. GitLab uses the literal path. In Jsonnet imports,
+use literal repository filenames and `/` between directories. If an imported
+filename contains a backslash, rename the file. In saved config paths, spell
+directory separators as `/` and use paths without `.` or `..` segments.
+
+## Building from source
+
+Use Go 1.26.12 or newer. Go's runtime can account for Linux container CPU limits
+when choosing its default `GOMAXPROCS`. Set `GOMAXPROCS` explicitly if your
+deployment needs a fixed value.

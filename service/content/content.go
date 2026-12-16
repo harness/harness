@@ -17,6 +17,7 @@ package contents
 import (
 	"context"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -32,19 +33,21 @@ var wait = time.Second * 15
 
 // New returns a new FileService.
 func New(client *scm.Client, renewer core.Renewer) core.FileService {
-	return &service{
-		client:   client,
-		renewer:  renewer,
-		attempts: attempts,
-		wait:     wait,
-	}
+	return &service{client: client, renewer: renewer, attempts: attempts, wait: wait}
+}
+
+// NewRepositoryConfig returns a FileService for saved repository configuration
+// paths, which could use URL escapes with drivers that previously accepted them.
+func NewRepositoryConfig(client *scm.Client, renewer core.Renewer) core.FileService {
+	return &service{client: client, renewer: renewer, attempts: attempts, wait: wait, legacyConfigPaths: true}
 }
 
 type service struct {
-	renewer  core.Renewer
-	client   *scm.Client
-	attempts int
-	wait     time.Duration
+	renewer           core.Renewer
+	client            *scm.Client
+	attempts          int
+	wait              time.Duration
+	legacyConfigPaths bool
 }
 
 func (s *service) Find(ctx context.Context, user *core.User, repo, commit, ref, path string) (*core.File, error) {
@@ -77,6 +80,9 @@ func (s *service) Find(ctx context.Context, user *core.User, repo, commit, ref, 
 	// escapes its complete file-path parameter and must receive the raw name.
 	switch s.client.Driver {
 	case scm.DriverGithub, scm.DriverGitee, scm.DriverGitea, scm.DriverGogs, scm.DriverBitbucket, scm.DriverStash:
+		if s.legacyConfigPaths {
+			path = legacyConfigPath(path)
+		}
 		path = (&url.URL{Path: path}).EscapedPath()
 	}
 	content, err := s.findRetry(ctx, repo, path, commit)
@@ -87,6 +93,18 @@ func (s *service) Find(ctx context.Context, user *core.User, repo, commit, ref, 
 		Data: content.Data,
 		Hash: []byte{},
 	}, nil
+}
+
+// legacyConfigPath preserves a saved path's previous URL-decoded filename
+// without reinterpreting separators or path segments that change its location.
+func legacyConfigPath(saved string) string {
+	decoded, err := url.PathUnescape(saved)
+	if err != nil || strings.Count(decoded, "/") != strings.Count(saved, "/") ||
+		strings.ContainsAny(decoded, "\\\x00") || path.Clean(decoded) != decoded ||
+		decoded == "." || decoded == ".." || strings.HasPrefix(decoded, "../") {
+		return saved
+	}
+	return decoded
 }
 
 // helper function attempts to get the yaml configuration file

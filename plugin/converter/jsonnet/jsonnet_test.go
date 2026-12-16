@@ -138,10 +138,11 @@ func TestParseRepositoryImportsStaySupported(t *testing.T) {
 
 func TestParseLeadingSlashRepositoryImports(t *testing.T) {
 	for _, tt := range []struct {
-		name, entryImport, wantPath string
+		name, configPath, entryImport, wantPath string
 	}{
-		{"top-level", "/shared.libsonnet", "shared.libsonnet"},
-		{"nested", "/.ci/pipeline.libsonnet", ".ci/shared.libsonnet"},
+		{"top-level", ".drone.jsonnet", "/shared.libsonnet", "shared.libsonnet"},
+		{"leading-slash-config", "/.drone.jsonnet", "shared.libsonnet", "shared.libsonnet"},
+		{"nested", ".drone.jsonnet", "/.ci/pipeline.libsonnet", ".ci/shared.libsonnet"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			files := fileServiceFunc(func(_ context.Context, _ *core.User, repo, commit, ref, path string) (*core.File, error) {
@@ -159,7 +160,7 @@ func TestParseLeadingSlashRepositoryImports(t *testing.T) {
 				}
 			})
 			req := &core.ConvertArgs{
-				Repo:   &core.Repository{Slug: "owner/repo", Config: ".drone.jsonnet"},
+				Repo:   &core.Repository{Slug: "owner/repo", Config: tt.configPath},
 				Build:  &core.Build{After: "commit", Ref: "refs/heads/main"},
 				Config: &core.Config{Data: fmt.Sprintf("import %q", tt.entryImport)},
 			}

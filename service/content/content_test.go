@@ -49,8 +49,22 @@ func TestFindPreservesFilenameInSCMRequest(t *testing.T) {
 		{"stash", stash.New, "/rest/api/1.0/projects/owner/repos/repo/raw/", "at=commit", false},
 		{"bitbucket", bitbucket.New, "/2.0/repositories/owner/repo/src/commit/", "", false},
 	} {
-		for _, filename := range []string{".ci/pipeline.libsonnet", "dir/a#b%c?.libsonnet", "q?ref=other#ignored", "%2e%2e/%2fsecret", "dir/space and 日本語.libsonnet"} {
-			t.Run(driver.name+"/"+filename, func(t *testing.T) {
+		for _, tt := range []struct{ filename, legacyLookup string }{
+			{filename: ".ci/pipeline.libsonnet"},
+			{filename: "dir/a#b%c?.libsonnet"},
+			{filename: "q?ref=other#ignored"},
+			{filename: "%2e%2e/%2fsecret"},
+			{filename: "dir/space and 日本語.libsonnet"},
+			{filename: "ci%20files/build.yml"},
+			{filename: "ci%20files/build.yml", legacyLookup: "ci files/build.yml"},
+			{filename: "ci%2520files/build.yml", legacyLookup: "ci%20files/build.yml"},
+			{filename: "ci%20files/build%23a%3Fb.yml", legacyLookup: "ci files/build#a?b.yml"},
+		} {
+			t.Run(driver.name+"/"+tt.filename+"/"+tt.legacyLookup, func(t *testing.T) {
+				filename := tt.filename
+				if tt.legacyLookup != "" && driver.name != "gitlab" {
+					filename = tt.legacyLookup
+				}
 				calls := 0
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					calls++
@@ -87,8 +101,11 @@ func TestFindPreservesFilenameInSCMRequest(t *testing.T) {
 				renewer := mock.NewMockRenewer(controller)
 				renewer.EXPECT().Renew(gomock.Any(), gomock.Any(), false).Return(nil)
 				s := New(client, renewer).(*service)
+				if tt.legacyLookup != "" {
+					s = NewRepositoryConfig(client, renewer).(*service)
+				}
 				s.attempts, s.wait = 1, 0
-				file, err := s.Find(noContext, &core.User{}, "owner/repo", "commit", "refs/heads/main", filename)
+				file, err := s.Find(noContext, &core.User{}, "owner/repo", "commit", "refs/heads/main", tt.filename)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -96,6 +113,14 @@ func TestFindPreservesFilenameInSCMRequest(t *testing.T) {
 					t.Fatalf("unexpected SCM response: %q (%d requests)", file.Data, calls)
 				}
 			})
+		}
+	}
+}
+
+func TestLegacyConfigPathPreservesRepositoryLocation(t *testing.T) {
+	for _, saved := range []string{"ci%2Ffiles/build.yml", "ci/%2e%2e/build.yml", "ci%5Cfiles/build.yml", "ci%00files/build.yml", "ci%files/build.yml"} {
+		if got := legacyConfigPath(saved); got != saved {
+			t.Errorf("legacyConfigPath(%q) = %q, want unchanged path", saved, got)
 		}
 	}
 }

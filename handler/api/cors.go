@@ -3,44 +3,42 @@ package api
 import (
 	"crypto/subtle"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 
 	"github.com/drone/drone/core"
 	"github.com/drone/drone/handler/api/request"
+	"github.com/drone/drone/logger"
 	"github.com/go-chi/cors"
 	"github.com/sirupsen/logrus"
+	"golang.org/x/net/idna"
 )
 
 // browserSecurity runs after authentication. Cookies are ambient browser
 // credentials; an explicitly supplied, authenticated API token is not.
 func browserSecurity(system *core.System) func(http.Handler) http.Handler {
-	var publicOrigin string
+	var publicOrigin httpOrigin
 	if system != nil {
-		configured := system.Proto + "://" + strings.TrimRight(system.Host, "/")
-		if parsedOrigin(configured, false) != nil {
-			publicOrigin = configured
-		} else {
+		publicOrigin = parsedOrigin(system.Proto+"://"+system.Host, true)
+		if publicOrigin == (httpOrigin{}) {
 			logrus.Warn("invalid Drone public origin; check DRONE_SERVER_PROTO and DRONE_SERVER_HOST")
 		}
 	}
-	trusted := func(origin string) bool { return sameOrigin(publicOrigin, origin, false) }
 	c := cors.New(cors.Options{
 		AllowOriginFunc: func(r *http.Request, origin string) bool {
 			if len(r.Header.Values("Origin")) != 1 {
 				return false
 			}
-			if authenticatedAPIToken(r) {
-				return true
-			}
-			if origin != "null" && parsedOrigin(origin, false) == nil {
+			candidate := parsedOrigin(origin, false)
+			if origin != "null" && candidate == (httpOrigin{}) {
 				return false
 			}
-			if trusted(origin) {
+			if authenticatedAPIToken(r) || (candidate != (httpOrigin{}) && candidate == publicOrigin) {
 				return true
 			}
-			// Preflights cannot carry the token itself. Permit the Authorization
-			// header here, then require a valid token on the actual request.
+			// A query token is on the preflight URL and was checked above. A
+			// preflight only announces Authorization; the actual request carries it.
 			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
 				for _, header := range strings.Split(r.Header.Get("Access-Control-Request-Headers"), ",") {
 					if strings.EqualFold(strings.TrimSpace(header), "Authorization") {
@@ -61,7 +59,10 @@ func browserSecurity(system *core.System) func(http.Handler) http.Handler {
 			switch r.Method {
 			case http.MethodGet, http.MethodHead, http.MethodOptions:
 			default:
-				if !authenticatedAPIToken(r) && !trustedBrowserRequest(r, trusted, publicOrigin) {
+				if !authenticatedAPIToken(r) && !trustedBrowserRequest(r, publicOrigin) {
+					if origin := parsedOrigin(r.Header.Get("Origin"), false); origin != (httpOrigin{}) {
+						logger.FromRequest(r).WithField("origin_host", origin.host).Debug("rejected browser write origin")
+					}
 					http.Error(w, "cross-origin request forbidden", http.StatusForbidden)
 					return
 				}
@@ -89,18 +90,31 @@ func authenticatedAPIToken(r *http.Request) bool {
 	return ok && user != nil && token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(user.Hash)) == 1
 }
 
-func trustedBrowserRequest(r *http.Request, trusted func(string) bool, publicOrigin string) bool {
+func trustedBrowserRequest(r *http.Request, publicOrigin httpOrigin) bool {
 	origins := r.Header.Values("Origin")
 	sites := r.Header.Values("Sec-Fetch-Site")
+	browserSameOrigin := len(sites) == 1 && sites[0] == "same-origin"
 	switch {
 	case len(origins) > 1:
 		return false
 	case len(origins) == 1 && origins[0] != "null":
-		return trusted(origins[0])
+		origin := parsedOrigin(origins[0], false)
+		if origin == (httpOrigin{}) {
+			return false
+		}
+		if origin == publicOrigin {
+			return true
+		}
+		// The browser can establish same-origin writes on an alternate hostname
+		// even when a reverse proxy rewrites Host. CORS still uses publicOrigin.
+		publicOrigin = origin
+		if !browserSameOrigin {
+			return false
+		}
 	case len(origins) == 1:
 		// Referrer-Policy: no-referrer can produce Origin: null on same-origin
 		// writes. Require the browser's same-origin signal for those requests.
-		if publicOrigin == "" || len(sites) != 1 || sites[0] != "same-origin" {
+		if publicOrigin == (httpOrigin{}) || !browserSameOrigin {
 			return false
 		}
 	case len(sites) != 0:
@@ -110,32 +124,35 @@ func trustedBrowserRequest(r *http.Request, trusted func(string) bool, publicOri
 		}
 	}
 	if referers := r.Header.Values("Referer"); len(referers) != 0 {
-		return len(referers) == 1 && sameOrigin(publicOrigin, referers[0], true)
+		return publicOrigin != (httpOrigin{}) && len(referers) == 1 && parsedOrigin(referers[0], true) == publicOrigin
 	}
 	return true
 }
 
-// Compare URL origins, allowing equivalent host casing and default ports.
-// Always use the configured user-facing URL, which survives reverse proxies;
-// client-controlled Host and forwarding headers must not expand this trust.
-func sameOrigin(public, candidate string, referer bool) bool {
-	a, b := parsedOrigin(public, false), parsedOrigin(candidate, referer)
-	return a != nil && b != nil && a.Scheme == b.Scheme && strings.EqualFold(a.Hostname(), b.Hostname()) && a.Port() == b.Port()
+type httpOrigin struct {
+	scheme, host, port string
 }
 
-func parsedOrigin(raw string, referer bool) *url.URL {
+func parsedOrigin(raw string, allowPath bool) httpOrigin {
 	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.Fragment != "" {
-		return nil
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" || strings.Contains(raw, "#") {
+		return httpOrigin{}
 	}
-	if !referer && (u.Path != "" || u.RawQuery != "" || u.ForceQuery) {
-		return nil
+	if !allowPath && (u.Path != "" || u.RawQuery != "" || u.ForceQuery) {
+		return httpOrigin{}
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
-		return nil
+		return httpOrigin{}
 	}
-	if (u.Scheme == "https" && u.Port() == "443") || (u.Scheme == "http" && u.Port() == "80") {
-		u.Host = strings.TrimSuffix(u.Host, ":"+u.Port())
+	host := u.Hostname()
+	if addr, err := netip.ParseAddr(host); err == nil {
+		host = addr.String()
+	} else if host, err = idna.Lookup.ToASCII(host); err != nil || host == "" {
+		return httpOrigin{}
 	}
-	return u
+	port := u.Port()
+	if (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
+		port = ""
+	}
+	return httpOrigin{scheme: u.Scheme, host: strings.ToLower(host), port: port}
 }
