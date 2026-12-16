@@ -50,12 +50,11 @@ func (i *importer) Import(importedFrom, importedPath string) (contents jsonnet.C
 
 	// Imports are repository-relative POSIX paths. URL escaping belongs to
 	// the SCM transport, so reserved URL characters remain valid filenames.
-	if path.IsAbs(importedPath) || strings.Contains(importedFrom+importedPath, `\`) {
+	if strings.Contains(importedFrom+importedPath, `\`) {
 		return contents, foundAt, fmt.Errorf("jsonnet: cannot resolve import: %s", importedPath)
 	}
-	// the import is relative to the imported from path. the
-	// imported path must resolve to a filepath relative to
-	// the root of the repository.
+	// Preserve the legacy repository lookup for leading-slash imports. Go's
+	// path.Join resolves them relative to the importing file's directory.
 	importedPath = path.Join(
 		path.Dir(importedFrom),
 		importedPath,

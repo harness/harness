@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/ioutil"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -24,6 +25,7 @@ func TestParseRejectsServerFileImports(t *testing.T) {
 	if err := os.WriteFile(file, []byte(`{"secret":"server-file-canary"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
+	repoPath := path.Clean(strings.TrimLeft(filepath.ToSlash(file), "/"))
 	for _, syntax := range []string{"import", "importstr", "importbin"} {
 		for _, useTemplate := range []bool{false, true} {
 			for _, mode := range []struct {
@@ -43,9 +45,11 @@ func TestParseRejectsServerFileImports(t *testing.T) {
 					}
 					var files core.FileService
 					if mode.service {
-						files = fileServiceFunc(func(context.Context, *core.User, string, string, string, string) (*core.File, error) {
-							t.Fatal("absolute server-file import reached the SCM service")
-							return nil, nil
+						files = fileServiceFunc(func(_ context.Context, _ *core.User, _, _, _, lookupPath string) (*core.File, error) {
+							if lookupPath != repoPath {
+								t.Fatalf("SCM lookup = %q, want repository path %q", lookupPath, repoPath)
+							}
+							return nil, os.ErrNotExist
 						})
 					}
 					if output, err := Parse(req, files, mode.limit, template, nil); err == nil {
@@ -65,7 +69,6 @@ func TestImporterRejectsPathsOutsideRepository(t *testing.T) {
 		{".ci/pipeline.jsonnet", "a/../../../secret.jsonnet"},
 		{"../pipeline.jsonnet", "secret.jsonnet"},
 		{".drone.jsonnet", ".."},
-		{".ci/pipeline.jsonnet", "/etc/passwd"},
 		{".drone.jsonnet", `..\secret.jsonnet`},
 	} {
 		t.Run(tt.from+"/"+tt.path, func(t *testing.T) {
@@ -130,6 +133,40 @@ func TestParseRepositoryImportsStaySupported(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("want two cached SCM requests, got %d", calls)
+	}
+}
+
+func TestParseLeadingSlashRepositoryImports(t *testing.T) {
+	for _, tt := range []struct {
+		name, entryImport, wantPath string
+	}{
+		{"top-level", "/shared.libsonnet", "shared.libsonnet"},
+		{"nested", "/.ci/pipeline.libsonnet", ".ci/shared.libsonnet"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			files := fileServiceFunc(func(_ context.Context, _ *core.User, repo, commit, ref, path string) (*core.File, error) {
+				if repo != "owner/repo" || commit != "commit" || ref != "refs/heads/main" {
+					t.Fatalf("unexpected SCM coordinates: %q %q %q", repo, commit, ref)
+				}
+				switch path {
+				case ".ci/pipeline.libsonnet":
+					return &core.File{Data: []byte(`import '/shared.libsonnet'`)}, nil
+				case tt.wantPath:
+					return &core.File{Data: []byte(`{"image":"alpine"}`)}, nil
+				default:
+					t.Fatalf("unexpected SCM path: %q", path)
+					return nil, os.ErrNotExist
+				}
+			})
+			req := &core.ConvertArgs{
+				Repo:   &core.Repository{Slug: "owner/repo", Config: ".drone.jsonnet"},
+				Build:  &core.Build{After: "commit", Ref: "refs/heads/main"},
+				Config: &core.Config{Data: fmt.Sprintf("import %q", tt.entryImport)},
+			}
+			if _, err := Parse(req, files, 2, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

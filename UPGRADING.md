@@ -13,6 +13,15 @@ After upgrading, sign in at the public URL and confirm that saving a repository
 setting works. If the UI loads but writes return HTTP 403, check the configured
 scheme, hostname and port against the public URL.
 
+Use the configured public URL for the Drone UI, including when an installation
+has additional hostnames. Dashboards on another origin must authenticate API
+requests with an API token in the `Authorization` header. Drone session cookies
+work for browser clients on the configured public origin.
+
+If a proxy sets `Referrer-Policy: no-referrer`, preserve `Sec-Fetch-Site`.
+Browsers that send `Origin: null` need to send `Sec-Fetch-Site: same-origin`
+for cookie-authenticated writes.
+
 ## Repository configuration paths
 
 Set the repository's configuration path to the actual path in the repository.

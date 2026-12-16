@@ -9,6 +9,7 @@ import (
 	"github.com/drone/drone/core"
 	"github.com/drone/drone/handler/api/request"
 	"github.com/go-chi/cors"
+	"github.com/sirupsen/logrus"
 )
 
 // browserSecurity runs after authentication. Cookies are ambient browser
@@ -16,7 +17,12 @@ import (
 func browserSecurity(system *core.System) func(http.Handler) http.Handler {
 	var publicOrigin string
 	if system != nil {
-		publicOrigin = system.Proto + "://" + system.Host
+		configured := system.Proto + "://" + strings.TrimRight(system.Host, "/")
+		if parsedOrigin(configured, false) != nil {
+			publicOrigin = configured
+		} else {
+			logrus.Warn("invalid Drone public origin; check DRONE_SERVER_PROTO and DRONE_SERVER_HOST")
+		}
 	}
 	trusted := func(origin string) bool { return sameOrigin(publicOrigin, origin, false) }
 	c := cors.New(cors.Options{
@@ -84,12 +90,21 @@ func authenticatedAPIToken(r *http.Request) bool {
 }
 
 func trustedBrowserRequest(r *http.Request, trusted func(string) bool, publicOrigin string) bool {
-	if origins := r.Header.Values("Origin"); len(origins) != 0 {
-		return len(origins) == 1 && trusted(origins[0])
-	}
-	// Some older clients omit Origin. Use available browser provenance without
-	// breaking non-browser clients that send none of these headers.
-	if sites := r.Header.Values("Sec-Fetch-Site"); len(sites) != 0 {
+	origins := r.Header.Values("Origin")
+	sites := r.Header.Values("Sec-Fetch-Site")
+	switch {
+	case len(origins) > 1:
+		return false
+	case len(origins) == 1 && origins[0] != "null":
+		return trusted(origins[0])
+	case len(origins) == 1:
+		// Referrer-Policy: no-referrer can produce Origin: null on same-origin
+		// writes. Require the browser's same-origin signal for those requests.
+		if publicOrigin == "" || len(sites) != 1 || sites[0] != "same-origin" {
+			return false
+		}
+	case len(sites) != 0:
+		// Some older clients omit Origin. Use whatever browser metadata they send.
 		if len(sites) != 1 || (sites[0] != "same-origin" && sites[0] != "none") {
 			return false
 		}

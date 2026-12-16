@@ -120,6 +120,12 @@ func TestHandlerBrowserWriteProtection(t *testing.T) {
 		{"equivalent default port", http.Header{"Origin": {"https://CI.EXAMPLE.COM:443"}}, true, ""},
 		{"cross origin cookie", http.Header{"Origin": {"https://evil.example.com"}}, false, ""},
 		{"null origin cookie", http.Header{"Origin": {"null"}}, false, ""},
+		{"null origin same origin", http.Header{"Origin": {"null"}, "Sec-Fetch-Site": {"same-origin"}}, true, ""},
+		{"null origin cross site", http.Header{"Origin": {"null"}, "Sec-Fetch-Site": {"cross-site"}}, false, ""},
+		{"null origin sibling site", http.Header{"Origin": {"null"}, "Sec-Fetch-Site": {"same-site"}}, false, ""},
+		{"null origin direct navigation", http.Header{"Origin": {"null"}, "Sec-Fetch-Site": {"none"}}, false, ""},
+		{"null origin duplicate fetch sites", http.Header{"Origin": {"null"}, "Sec-Fetch-Site": {"same-origin", "same-origin"}}, false, ""},
+		{"null origin wrong referer", http.Header{"Origin": {"null"}, "Sec-Fetch-Site": {"same-origin"}, "Referer": {"https://evil.example.com/form"}}, false, ""},
 		{"empty origin", http.Header{"Origin": {""}}, false, ""},
 		{"duplicate origins", http.Header{"Origin": {"https://ci.example.com", "https://evil.example.com"}}, false, ""},
 		{"origin with credentials", http.Header{"Origin": {"https://evil@ci.example.com"}}, false, ""},
@@ -176,18 +182,34 @@ func TestHandlerBrowserWriteProtection(t *testing.T) {
 			if w.Code != want {
 				t.Fatalf("want %d, got %d: %s", want, w.Code, w.Body.String())
 			}
-			if origin := tt.headers.Get("Origin"); tt.allowed && origin != "" && w.Header().Get("Access-Control-Allow-Origin") != origin {
-				t.Error("authenticated client did not receive CORS access")
+			wantOrigin := ""
+			if origin := tt.headers.Get("Origin"); tt.allowed && (origin != "null" || tt.headers.Get("Authorization") != "") {
+				wantOrigin = origin
 			}
-			if !tt.allowed && w.Header().Get("Access-Control-Allow-Origin") != "" {
-				t.Error("rejected request received CORS access")
+			if got := w.Header().Get("Access-Control-Allow-Origin"); got != wantOrigin {
+				t.Errorf("Access-Control-Allow-Origin = %q, want %q", got, wantOrigin)
 			}
 		})
 	}
 }
 
+func TestHandlerPublicOriginWithTrailingSlash(t *testing.T) {
+	system := &core.System{Proto: "https", Host: "ci.example.com:8443/"}
+	handler := browserSecurity(system)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	r := httptest.NewRequest(http.MethodPost, "http://drone.internal/user", nil)
+	r.Header.Set("Origin", "https://ci.example.com:8443")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != http.StatusNoContent || w.Header().Get("Access-Control-Allow-Origin") != "https://ci.example.com:8443" {
+		t.Fatalf("configured origin was rejected: %d %v", w.Code, w.Header())
+	}
+	if system.Host != "ci.example.com:8443/" {
+		t.Fatalf("system host changed: %q", system.Host)
+	}
+}
+
 func TestHandlerFailsClosedWithoutPublicOrigin(t *testing.T) {
-	for _, system := range []*core.System{nil, {}, {Proto: "https"}, {Host: "ci.example.com"}} {
+	for _, system := range []*core.System{nil, {}, {Proto: "https"}, {Host: "ci.example.com"}, {Proto: "https", Host: "ci.example.com/path"}} {
 		handler := browserSecurity(system)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }))
 		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodOptions} {
 			r := httptest.NewRequest(method, "http://drone.internal/user", nil)
@@ -198,6 +220,14 @@ func TestHandlerFailsClosedWithoutPublicOrigin(t *testing.T) {
 			if w.Header().Get("Access-Control-Allow-Origin") != "" || (method == http.MethodPost && w.Code != http.StatusForbidden) {
 				t.Fatalf("missing public origin failed open: %s %d %v", method, w.Code, w.Header())
 			}
+		}
+		r := httptest.NewRequest(http.MethodPost, "http://drone.internal/user", nil)
+		r.Header.Set("Origin", "null")
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("expected missing public origin to reject a null origin, got %d", w.Code)
 		}
 	}
 }
