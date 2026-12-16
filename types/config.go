@@ -175,6 +175,11 @@ type Config struct {
 	// CI defines configuration related to build executions.
 	CI struct {
 		ParallelWorkers int `envconfig:"GITNESS_CI_PARALLEL_WORKERS" default:"2"`
+
+		// TrustedRepositories lets pipelines use host-impacting options (host mounts, privileged
+		// mode, etc.). Grants host-level access, so enable only if all pipeline authors are trusted.
+		TrustedRepositories bool `envconfig:"GITNESS_CI_TRUSTED_REPOSITORIES" default:"false"`
+
 		// PluginsZipURL is a pointer to a zip containing all the plugins schemas.
 		// This could be a local path or an external location.
 		//nolint:lll

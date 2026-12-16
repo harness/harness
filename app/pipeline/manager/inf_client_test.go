@@ -167,11 +167,20 @@ func TestInfEmbeddedClient_Detail(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 2, got.Build.ID)
 	require.False(t, got.Repo.Private)
-	require.True(t, got.Repo.Trusted)
+	// Trusted defaults to false.
+	require.False(t, got.Repo.Trusted)
 	require.EqualValues(t, 3, got.Stage.ID)
 	require.Equal(t, "token", got.Secrets[0].Name)
 	require.Equal(t, "kind: pipeline", string(got.Config.Data))
 	require.Equal(t, "pw", got.Netrc.Password)
+
+	// When an administrator opts in via config, the repo is marked trusted.
+	trustedCfg := &types.Config{}
+	trustedCfg.CI.TrustedRepositories = true
+	trustedClient := NewEmbeddedClient(m, infURLProvider{}, trustedCfg)
+	trustedGot, err := trustedClient.Detail(ctx, &drone.Stage{ID: 3})
+	require.NoError(t, err)
+	require.True(t, trustedGot.Repo.Trusted)
 	require.Equal(t, "https", got.System.Proto)
 	require.Equal(t, "api.example.invalid", got.System.Host)
 

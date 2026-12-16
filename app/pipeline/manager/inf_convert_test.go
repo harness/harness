@@ -107,14 +107,15 @@ func TestInfConvert_Repo(t *testing.T) {
 		ID: 1, Identifier: "repo", CreatedBy: 2, Path: "space/repo", GitURL: "https://x.invalid/r.git",
 		Created: 3, Updated: 4, Version: 5, DefaultBranch: "main",
 	}
-	private := ConvertToDroneRepo(repo, false)
+	private := ConvertToDroneRepo(repo, false, false)
 	require.True(t, private.Private)
-	require.True(t, private.Trusted)
+	require.False(t, private.Trusted)
 	require.Equal(t, "space/repo", private.Namespace)
 	require.Equal(t, "repo", private.Name)
 	require.Equal(t, "main", private.Branch)
 	require.EqualValues(t, 36000, private.Timeout)
-	require.False(t, ConvertToDroneRepo(repo, true).Private)
+	require.False(t, ConvertToDroneRepo(repo, true, false).Private)
+	require.True(t, ConvertToDroneRepo(repo, false, true).Trusted)
 }
 
 func TestInfConvert_FileSecretsNetrc(t *testing.T) {

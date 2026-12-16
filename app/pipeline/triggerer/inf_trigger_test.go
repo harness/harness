@@ -191,7 +191,7 @@ func infNewHarness(fileContent string) *infHarness {
 		sched:      &infScheduler{},
 	}
 	h.trig = New(h.executions, h.checks, h.stages, h.pipelines, infTx{}, h.repos, infURLProvider{}, h.sched,
-		h.files, h.conv, nil, nil, h.access)
+		h.files, h.conv, nil, nil, h.access, &types.Config{})
 	return h
 }
 
@@ -536,7 +536,7 @@ func TestInfParseV1Stages_Errors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			stages, err := parseV1Stages(ctx, []byte(tt.data), repo, exec, nil, nil, &infPublicAccess{err: tt.access})
+			stages, err := parseV1Stages(ctx, []byte(tt.data), repo, exec, nil, nil, &infPublicAccess{err: tt.access}, false)
 			require.Error(t, err)
 			require.Nil(t, stages)
 			if tt.wantErr != "" {
@@ -563,7 +563,7 @@ spec:
 `
 	repo := &types.Repository{ID: 1, Path: "space/repo", ParentID: 2}
 	stages, err := parseV1Stages(context.Background(), []byte(src), repo, &types.Execution{Target: "main"},
-		nil, nil, &infPublicAccess{})
+		nil, nil, &infPublicAccess{}, false)
 	require.NoError(t, err)
 	require.Len(t, stages, 1)
 }

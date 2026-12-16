@@ -94,6 +94,7 @@ type triggerer struct {
 	templateStore    store.TemplateStore
 	pluginStore      store.PluginStore
 	publicAccess     publicaccess.Service
+	config           *types.Config
 }
 
 func New(
@@ -110,6 +111,7 @@ func New(
 	templateStore store.TemplateStore,
 	pluginStore store.PluginStore,
 	publicAccess publicaccess.Service,
+	config *types.Config,
 ) Triggerer {
 	return &triggerer{
 		executionStore:   executionStore,
@@ -125,6 +127,7 @@ func New(
 		templateStore:    templateStore,
 		pluginStore:      pluginStore,
 		publicAccess:     publicAccess,
+		config:           config,
 	}
 }
 
@@ -341,7 +344,8 @@ func (t *triggerer) Trigger(
 		}
 	} else {
 		stages, err = parseV1Stages(
-			ctx, file.Data, repo, execution, t.templateStore, t.pluginStore, t.publicAccess)
+			ctx, file.Data, repo, execution, t.templateStore, t.pluginStore, t.publicAccess,
+			t.config.CI.TrustedRepositories)
 		if err != nil {
 			return nil, fmt.Errorf("could not parse v1 YAML into stages: %w", err)
 		}
@@ -406,6 +410,7 @@ func parseV1Stages(
 	templateStore store.TemplateStore,
 	pluginStore store.PluginStore,
 	publicAccess publicaccess.Service,
+	trusted bool,
 ) ([]*types.Stage, error) {
 	stages := []*types.Stage{}
 	// For V1 YAML, just go through the YAML and create stages serially for now
@@ -431,7 +436,7 @@ func parseV1Stages(
 	}
 
 	inputParams := map[string]any{}
-	inputParams["repo"] = inputs.Repo(manager.ConvertToDroneRepo(repo, repoIsPublic))
+	inputParams["repo"] = inputs.Repo(manager.ConvertToDroneRepo(repo, repoIsPublic, trusted))
 	inputParams["build"] = inputs.Build(manager.ConvertToDroneBuild(execution))
 
 	var prevStage string

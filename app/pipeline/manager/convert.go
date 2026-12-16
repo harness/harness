@@ -207,10 +207,12 @@ func ConvertToDroneBuild(execution *types.Execution) *drone.Build {
 	}
 }
 
-func ConvertToDroneRepo(repo *types.Repository, repoIsPublic bool) *drone.Repo {
+// ConvertToDroneRepo builds the drone repo object for the runner. trusted comes from an admin
+// setting (never hardcoded true); it lets the linter allow host-impacting pipeline options.
+func ConvertToDroneRepo(repo *types.Repository, repoIsPublic bool, trusted bool) *drone.Repo {
 	return &drone.Repo{
 		ID:        repo.ID,
-		Trusted:   true, // as builds are running on user machines, the repo is marked trusted.
+		Trusted:   trusted,
 		UID:       repo.Identifier,
 		UserID:    repo.CreatedBy,
 		Namespace: repo.Path,
