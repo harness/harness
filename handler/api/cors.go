@@ -34,19 +34,14 @@ func browserSecurity(system *core.System) func(http.Handler) http.Handler {
 			if origin != "null" && candidate == (httpOrigin{}) {
 				return false
 			}
-			if authenticatedAPIToken(r) || (candidate != (httpOrigin{}) && candidate == publicOrigin) {
+			// Preflights carry neither the form body nor the Authorization
+			// header. Check the origin syntax here and let the CORS middleware
+			// check the method and headers. The actual request still needs a
+			// valid API token for cross-origin access.
+			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
 				return true
 			}
-			// A query token is on the preflight URL and was checked above. A
-			// preflight only announces Authorization; the actual request carries it.
-			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
-				for _, header := range strings.Split(r.Header.Get("Access-Control-Request-Headers"), ",") {
-					if strings.EqualFold(strings.TrimSpace(header), "Authorization") {
-						return true
-					}
-				}
-			}
-			return false
+			return authenticatedAPIToken(r) || (candidate != (httpOrigin{}) && candidate == publicOrigin)
 		},
 		AllowedMethods:   []string{"GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-CSRF-Token"},

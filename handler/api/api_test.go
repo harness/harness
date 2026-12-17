@@ -91,7 +91,7 @@ func TestHandlerCORS(t *testing.T) {
 				}
 				w := httptest.NewRecorder()
 				handler.ServeHTTP(w, r)
-				if origin == "https://ci.example.com" {
+				if origin == "https://ci.example.com" || (method == http.MethodOptions && origin != "") {
 					if got := w.Header().Get("Access-Control-Allow-Origin"); got != origin {
 						t.Errorf("want allowed origin %q, got %q", origin, got)
 					}
@@ -245,7 +245,7 @@ func TestHandlerFailsClosedWithoutPublicOrigin(t *testing.T) {
 			r.Header.Set("Access-Control-Request-Method", "POST")
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, r)
-			if w.Header().Get("Access-Control-Allow-Origin") != "" || (method == http.MethodPost && w.Code != http.StatusForbidden) {
+			if (method != http.MethodOptions && w.Header().Get("Access-Control-Allow-Origin") != "") || (method == http.MethodPost && w.Code != http.StatusForbidden) {
 				t.Fatalf("missing public origin failed open: %s %d %v", method, w.Code, w.Header())
 			}
 		}
@@ -260,46 +260,66 @@ func TestHandlerFailsClosedWithoutPublicOrigin(t *testing.T) {
 	}
 }
 
-func TestHandlerTokenPreflight(t *testing.T) {
-	controller := gomock.NewController(t)
-	sessions := mock.NewMockSession(controller)
-	sessions.EXPECT().Get(gomock.Any()).Return(nil, nil).AnyTimes()
-	handler := (Server{Session: sessions, System: &core.System{Proto: "https", Host: "ci.example.com"}}).Handler()
-	for _, origin := range []string{"https://client.example.net", "null"} {
-		for _, headers := range []string{"Content-Type", "Content-Type, authorization", "X-Authorization"} {
-			r := httptest.NewRequest(http.MethodOptions, "http://drone.internal/user", nil)
-			r.Header.Set("Origin", origin)
-			r.Header.Set("Access-Control-Request-Method", "POST")
-			r.Header.Set("Access-Control-Request-Headers", headers)
-			w := httptest.NewRecorder()
-			handler.ServeHTTP(w, r)
-			allowed := w.Header().Get("Access-Control-Allow-Origin") == origin
-			if allowed != (headers == "Content-Type, authorization") {
-				t.Fatalf("unexpected preflight policy for %q: %v", headers, w.Header())
-			}
-		}
-	}
-}
-
-func TestHandlerQueryTokenPreflight(t *testing.T) {
+func TestHandlerCrossOriginFormToken(t *testing.T) {
 	controller := gomock.NewController(t)
 	users := mock.NewMockUserStore(controller)
-	users.EXPECT().FindToken(gomock.Any(), "valid").Return(&core.User{ID: 1, Hash: "valid"}, nil).AnyTimes()
-	users.EXPECT().FindToken(gomock.Any(), "invalid").Return(nil, sql.ErrNoRows).AnyTimes()
+	user := &core.User{ID: 1, Login: "client", Hash: "valid"}
+	users.EXPECT().FindLogin(gomock.Any(), user.Login).Return(user, nil)
+	users.EXPECT().FindToken(gomock.Any(), "valid").Return(user, nil).Times(2)
+	users.EXPECT().FindToken(gomock.Any(), "invalid").Return(nil, sql.ErrNoRows)
 	sessions := session.New(users, session.NewConfig("test-only-secret", time.Hour, true))
 	handler := (Server{Session: sessions, System: &core.System{Proto: "https", Host: "ci.example.com"}}).Handler()
-	for _, method := range []string{http.MethodPost, http.MethodPatch, http.MethodPut, http.MethodDelete} {
-		for _, token := range []string{"", "valid", "invalid"} {
-			r := httptest.NewRequest(http.MethodOptions, "http://drone.internal/user?access_token="+token, nil)
-			r.Header.Set("Origin", "https://client.example.net")
-			r.Header.Set("Access-Control-Request-Method", method)
-			r.Header.Set("Access-Control-Request-Headers", "content-type")
+	cookie := httptest.NewRecorder()
+	if err := sessions.Create(cookie, user); err != nil {
+		t.Fatal(err)
+	}
+	const origin = "https://client.example.net"
+	const target = "https://ci.example.com/user/token"
+	for _, tt := range []struct {
+		method, origin, headers string
+		allowed                 bool
+	}{
+		{http.MethodPost, origin, "x-csrf-token", true},
+		{http.MethodPatch, origin, "", true},
+		{http.MethodPost, origin, "authorization, content-type", true},
+		{http.MethodPost, origin, "x-authorization", false},
+		{http.MethodTrace, origin, "", false},
+		{http.MethodPost, origin + "/invalid", "", false},
+	} {
+		r := httptest.NewRequest(http.MethodOptions, target, nil)
+		r.Header.Set("Origin", tt.origin)
+		r.Header.Set("Access-Control-Request-Method", tt.method)
+		r.Header.Set("Access-Control-Request-Headers", tt.headers)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		allowed := w.Header().Get("Access-Control-Allow-Origin") == tt.origin && w.Header().Get("Access-Control-Allow-Methods") == tt.method
+		if allowed != tt.allowed {
+			t.Errorf("unexpected preflight for %s from %q with %q: %v", tt.method, tt.origin, tt.headers, w.Header())
+		}
+	}
+	for _, tt := range []struct {
+		name, query, contentType, body string
+		status                         int
+	}{
+		{"urlencoded", "?access_token=invalid", "application/x-www-form-urlencoded", "access_token=valid", http.StatusOK},
+		{"multipart", "", "multipart/form-data; boundary=drone", "--drone\r\nContent-Disposition: form-data; name=\"access_token\"\r\n\r\nvalid\r\n--drone--\r\n", http.StatusOK},
+		{"invalid token", "?access_token=valid", "application/x-www-form-urlencoded", "access_token=invalid", http.StatusForbidden},
+		{"cookie alone", "", "application/x-www-form-urlencoded", "other=value", http.StatusForbidden},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, target+tt.query, strings.NewReader(tt.body))
+			r.Header.Set("Origin", origin)
+			r.Header.Set("Content-Type", tt.contentType)
+			r.Header.Set("X-CSRF-Token", "legacy-client")
+			r.AddCookie(cookie.Result().Cookies()[0])
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, r)
-			allowed := w.Header().Get("Access-Control-Allow-Origin") == "https://client.example.net" && w.Header().Get("Access-Control-Allow-Methods") == method
-			if allowed != (token == "valid") {
-				t.Fatalf("unexpected preflight for %s with token %q: %v", method, token, w.Header())
+			if w.Code != tt.status {
+				t.Fatalf("want %d, got %d: %s", tt.status, w.Code, w.Body.String())
 			}
-		}
+			if got := w.Header().Get("Access-Control-Allow-Origin"); (got == origin) != (tt.status == http.StatusOK) {
+				t.Fatalf("unexpected Access-Control-Allow-Origin %q", got)
+			}
+		})
 	}
 }

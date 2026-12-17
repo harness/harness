@@ -34,10 +34,13 @@ path `ci%2520files/build.yml`. GitLab uses the literal path. Use `/` for
 directory separators and avoid `.` and `..` segments in saved config paths.
 
 In Jsonnet imports, use literal repository filenames and `/` between
-directories. For a directory named `ci files`, use
-`import 'ci files/lib.libsonnet'`. An import with `ci%20files` looks for a
-directory literally named `ci%20files`. If an imported filename contains a
-backslash, rename the file.
+directories. The entry file's imports resolve from the repository root, even
+when the saved config path is in a subdirectory. Imports from libraries are
+relative to the library. For a directory named `ci files`, prefer
+`import 'ci files/lib.libsonnet'`. On the six hosts listed above, Drone tries
+the literal path first and, if the file is missing, can decode legacy escapes
+that leave directory separators and path segments intact. If an imported
+filename contains a backslash, rename the file.
 
 ## Building from source
 

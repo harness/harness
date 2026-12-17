@@ -6,6 +6,7 @@ package contents
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,8 @@ import (
 	"github.com/drone/drone/core"
 	"github.com/drone/drone/mock"
 	"github.com/drone/drone/mock/mockscm"
+	"github.com/drone/drone/plugin/config"
+	"github.com/drone/drone/plugin/converter/jsonnet"
 	"github.com/drone/go-scm/scm"
 	"github.com/drone/go-scm/scm/driver/bitbucket"
 	"github.com/drone/go-scm/scm/driver/gitea"
@@ -122,6 +125,94 @@ func TestLegacyConfigPathPreservesRepositoryLocation(t *testing.T) {
 		if got := legacyConfigPath(saved); got != saved {
 			t.Errorf("legacyConfigPath(%q) = %q, want unchanged path", saved, got)
 		}
+	}
+}
+
+func TestFindLegacyImportFallback(t *testing.T) {
+	for _, tt := range []struct {
+		name, filename, fallback string
+		status                   int
+	}{
+		{"not found", "ci%20files/shared.libsonnet", "ci files/shared.libsonnet", http.StatusNotFound},
+		{"literal exists", "ci%20files/shared.libsonnet", "", http.StatusOK},
+		{"forbidden", "ci%20files/shared.libsonnet", "", http.StatusForbidden},
+		{"encoded parent", "ci/%2e%2e/shared.libsonnet", "", http.StatusNotFound},
+		{"encoded slash", "ci%2Ffiles/shared.libsonnet", "", http.StatusNotFound},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			controller := gomock.NewController(t)
+			renewer := mock.NewMockRenewer(controller)
+			renewer.EXPECT().Renew(gomock.Any(), gomock.Any(), false).Return(nil)
+			files := mockscm.NewMockContentService(controller)
+			client := &scm.Client{Driver: scm.DriverGithub, Contents: files}
+			var findErr error
+			if tt.status != http.StatusOK {
+				findErr = fmt.Errorf("status %d", tt.status)
+			}
+			literal := files.EXPECT().Find(gomock.Any(), "owner/repo", escapePath(tt.filename), "commit").Return(&scm.Content{}, &scm.Response{Status: tt.status}, findErr)
+			if tt.fallback != "" {
+				files.EXPECT().Find(gomock.Any(), "owner/repo", escapePath(tt.fallback), "commit").After(literal).Return(&scm.Content{}, &scm.Response{Status: http.StatusOK}, nil)
+			}
+			s := &service{client: client, renewer: renewer, attempts: 1}
+			file, err := s.Find(noContext, &core.User{}, "owner/repo", "commit", "refs/heads/main", tt.filename)
+			if tt.fallback != "" || tt.status == http.StatusOK {
+				if err != nil || file == nil || file.ResolvedPath != tt.fallback {
+					t.Fatalf("unexpected lookup result: %+v, %v", file, err)
+				}
+			} else if err != findErr || file != nil {
+				t.Fatalf("expected original lookup error, got %+v, %v", file, err)
+			}
+		})
+	}
+}
+
+func TestJsonnetImportsFromEncodedRepositoryConfig(t *testing.T) {
+	// The saved path does not become the base for entry imports. A top-level
+	// import either names the directory itself or refers to the repository root.
+	files := map[string]string{
+		"ci files/.drone.jsonnet":     `[import 'ci%20files/pipeline.libsonnet', import 'ci files/pipeline.libsonnet', import 'ci%20files/pipeline.libsonnet']`,
+		"ci files/pipeline.libsonnet": `{ root: import '../shared.libsonnet', nested: import 'shared.libsonnet' }`,
+		"ci files/shared.libsonnet":   `"nested"`,
+		"shared.libsonnet":            `"root"`,
+	}
+	scmServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name, ok := strings.CutPrefix(r.URL.Path, "/repos/owner/repo/contents/")
+		if !ok || r.URL.RawQuery != "ref=commit" {
+			t.Errorf("unexpected SCM request: %s", r.URL)
+			http.NotFound(w, r)
+			return
+		}
+		data, ok := files[name]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprintf(w, `{"content":%q,"encoding":"base64"}`, base64.StdEncoding.EncodeToString([]byte(data)))
+	}))
+	defer scmServer.Close()
+	client, err := github.New(scmServer.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renewer := mock.NewMockRenewer(gomock.NewController(t))
+	renewer.EXPECT().Renew(gomock.Any(), gomock.Any(), false).Return(nil).AnyTimes()
+	repo := &core.Repository{Slug: "owner/repo", Config: "ci%20files/.drone.jsonnet"}
+	build := &core.Build{After: "commit"}
+	user := &core.User{}
+	configFiles := NewRepositoryConfig(client, renewer).(*service)
+	importFiles := New(client, renewer).(*service)
+	configFiles.attempts, configFiles.wait = 1, 0
+	importFiles.attempts, importFiles.wait = 1, 0
+	entry, err := config.Repository(configFiles).Find(noContext, &core.ConfigArgs{Repo: repo, Build: build, User: user})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := jsonnet.Parse(&core.ConvertArgs{Repo: repo, Build: build, User: user, Config: entry}, importFiles, 3, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(out, `"root": "root"`) != 3 || strings.Count(out, `"nested": "nested"`) != 3 {
+		t.Fatalf("unexpected pipeline: %s", out)
 	}
 }
 
