@@ -24,6 +24,8 @@ import (
 	"github.com/drone/drone/plugin/secret"
 	"github.com/drone/drone/plugin/validator"
 	"github.com/drone/drone/plugin/webhook"
+	contents "github.com/drone/drone/service/content"
+	"github.com/drone/drone/service/content/cache"
 	"github.com/drone/go-scm/scm"
 
 	"github.com/google/wire"
@@ -59,7 +61,7 @@ func provideAdmissionPlugin(client *scm.Client, orgs core.OrganizationService, u
 // provideConfigPlugin is a Wire provider function that returns
 // a yaml configuration plugin based on the environment
 // configuration.
-func provideConfigPlugin(client *scm.Client, contents core.FileService, conf spec.Config) core.ConfigService {
+func provideConfigPlugin(client *scm.Client, renewer core.Renewer, conf spec.Config) core.ConfigService {
 	return config.Combine(
 		config.Memoize(
 			config.Global(
@@ -69,7 +71,7 @@ func provideConfigPlugin(client *scm.Client, contents core.FileService, conf spe
 				conf.Yaml.Timeout,
 			),
 		),
-		config.Repository(contents),
+		config.Repository(cache.Contents(contents.NewRepositoryConfig(client, renewer))),
 	)
 }
 

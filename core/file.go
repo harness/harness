@@ -22,6 +22,9 @@ type (
 	File struct {
 		Data []byte
 		Hash []byte
+		// ResolvedPath is set when a compatibility lookup found the file at
+		// a different repository-relative path from the one requested.
+		ResolvedPath string
 	}
 
 	// FileArgs provides repository and commit details required

@@ -28,6 +28,8 @@ type importer struct {
 	// the same file multiple times. We cache the files to
 	// duplicate API calls.
 	cache map[string]jsonnet.Contents
+	// aliases maps a legacy encoded spelling to the literal file we found.
+	aliases map[string]string
 
 	// limit the number of outbound requests. github limits
 	// the number of api requests per hour, so we should
@@ -48,23 +50,31 @@ func (i *importer) Import(importedFrom, importedPath string) (contents jsonnet.C
 		i.cache = map[string]jsonnet.Contents{}
 	}
 
-	// the import is relative to the imported from path. the
-	// imported path must resolve to a filepath relative to
-	// the root of the repository.
+	// Imports are repository-relative POSIX paths. URL escaping belongs to
+	// the SCM transport, so reserved URL characters remain valid filenames.
+	if strings.Contains(importedFrom+importedPath, `\`) {
+		return contents, foundAt, fmt.Errorf("jsonnet: cannot resolve import: %s", importedPath)
+	}
+	// Preserve the legacy repository lookup for leading-slash imports. Go's
+	// path.Join resolves them relative to the importing file's directory.
 	importedPath = path.Join(
 		path.Dir(importedFrom),
 		importedPath,
 	)
 
-	if strings.HasPrefix(importedFrom, "../") {
+	if path.IsAbs(importedPath) || importedPath == ".." || strings.HasPrefix(importedPath, "../") {
 		err = fmt.Errorf("jsonnet: cannot resolve import: %s", importedPath)
 		return contents, foundAt, err
 	}
 
 	// if the contents exist in the cache, return the
 	// cached item.
-	if contents, ok := i.cache[importedPath]; ok {
-		return contents, importedPath, nil
+	foundAt = importedPath
+	if canonical, ok := i.aliases[importedPath]; ok {
+		foundAt = canonical
+	}
+	if contents, ok := i.cache[foundAt]; ok {
+		return contents, foundAt, nil
 	}
 
 	defer func() {
@@ -82,9 +92,20 @@ func (i *importer) Import(importedFrom, importedPath string) (contents jsonnet.C
 		return contents, foundAt, err
 	}
 
-	i.cache[importedPath] = jsonnet.MakeContents(string(find.Data))
-
-	return i.cache[importedPath], importedPath, err
+	if find.ResolvedPath != "" {
+		foundAt = find.ResolvedPath
+		if i.aliases == nil {
+			i.aliases = map[string]string{}
+		}
+		i.aliases[importedPath] = foundAt
+	}
+	// go-jsonnet expects the same Contents instance for the same foundAt.
+	if cached, ok := i.cache[foundAt]; ok {
+		return cached, foundAt, nil
+	}
+	contents = jsonnet.MakeContents(string(find.Data))
+	i.cache[foundAt] = contents
+	return contents, foundAt, nil
 }
 
 func Parse(req *core.ConvertArgs, fileService core.FileService, limit int, template *core.Template, templateData map[string]interface{}) (string, error) {
@@ -92,6 +113,9 @@ func Parse(req *core.ConvertArgs, fileService core.FileService, limit int, templ
 	vm.MaxStack = 500
 	vm.StringOutput = false
 	vm.ErrorFormatter.SetMaxStackTraceSize(20)
+	// Never let user-supplied Jsonnet fall back to the VM's local
+	// filesystem importer, including templates and disabled imports.
+	vm.Importer(&jsonnet.MemoryImporter{})
 	if fileService != nil && limit > 0 {
 		vm.Importer(
 			&importer{
