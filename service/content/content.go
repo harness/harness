@@ -101,8 +101,17 @@ func escapePath(name string) string {
 // legacyConfigPath preserves a path's previous URL-decoded filename
 // without reinterpreting separators or path segments that change its location.
 func legacyConfigPath(saved string) string {
-	decoded, err := url.PathUnescape(saved)
-	if err != nil || strings.Count(decoded, "/") != strings.Count(saved, "/") ||
+	// The SCM URL resolver historically removed leading literal ./ segments.
+	// Remove only those segments, before decoding any escapes.
+	name := saved
+	for strings.HasPrefix(name, "./") {
+		name = strings.TrimPrefix(name, "./")
+	}
+	if name != saved && path.IsAbs(name) {
+		return saved
+	}
+	decoded, err := url.PathUnescape(name)
+	if err != nil || strings.Count(decoded, "/") != strings.Count(name, "/") ||
 		strings.ContainsAny(decoded, "\\\x00") || path.Clean(decoded) != decoded ||
 		decoded == "." || decoded == ".." || strings.HasPrefix(decoded, "../") {
 		return saved

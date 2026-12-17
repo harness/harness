@@ -60,6 +60,8 @@ func TestFindPreservesFilenameInSCMRequest(t *testing.T) {
 			{filename: "dir/space and 日本語.libsonnet"},
 			{filename: "ci%20files/build.yml"},
 			{filename: "ci%20files/build.yml", legacyLookup: "ci files/build.yml"},
+			{filename: "./ci%20files/build.yml", legacyLookup: "ci files/build.yml"},
+			{filename: "././ci%20files/build.yml", legacyLookup: "ci files/build.yml"},
 			{filename: "ci%2520files/build.yml", legacyLookup: "ci%20files/build.yml"},
 			{filename: "ci%20files/build%23a%3Fb.yml", legacyLookup: "ci files/build#a?b.yml"},
 		} {
@@ -121,7 +123,11 @@ func TestFindPreservesFilenameInSCMRequest(t *testing.T) {
 }
 
 func TestLegacyConfigPathPreservesRepositoryLocation(t *testing.T) {
-	for _, saved := range []string{"ci%2Ffiles/build.yml", "ci/%2e%2e/build.yml", "ci%5Cfiles/build.yml", "ci%00files/build.yml", "ci%files/build.yml"} {
+	for _, saved := range []string{
+		"ci%2Ffiles/build.yml", "ci/%2e%2e/build.yml", "ci%5Cfiles/build.yml", "ci%00files/build.yml", "ci%files/build.yml",
+		"./ci%2Ffiles/build.yml", "./ci/%2e%2e/build.yml", "./%2e/ci%20files/build.yml", "./../ci%20files/build.yml", "./ci%5Cfiles/build.yml",
+		".//ci%20files/build.yml", "./",
+	} {
 		if got := legacyConfigPath(saved); got != saved {
 			t.Errorf("legacyConfigPath(%q) = %q, want unchanged path", saved, got)
 		}
@@ -196,7 +202,7 @@ func TestJsonnetImportsFromEncodedRepositoryConfig(t *testing.T) {
 	}
 	renewer := mock.NewMockRenewer(gomock.NewController(t))
 	renewer.EXPECT().Renew(gomock.Any(), gomock.Any(), false).Return(nil).AnyTimes()
-	repo := &core.Repository{Slug: "owner/repo", Config: "ci%20files/.drone.jsonnet"}
+	repo := &core.Repository{Slug: "owner/repo", Config: "./ci%20files/.drone.jsonnet"}
 	build := &core.Build{After: "commit"}
 	user := &core.User{}
 	configFiles := NewRepositoryConfig(client, renewer).(*service)

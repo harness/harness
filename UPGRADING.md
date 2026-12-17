@@ -29,9 +29,10 @@ keeps referrer information on the Drone origin.
 On GitHub, Gitee, Gitea, Gogs, Bitbucket Cloud and Bitbucket Server, Drone keeps
 the meaning of existing URL-encoded repository config paths. Both
 `ci%20files/build.yml` and `ci files/build.yml` refer to a directory with a
-space. If the directory actually contains the characters `%20`, use the saved
-path `ci%2520files/build.yml`. GitLab uses the literal path. Use `/` for
-directory separators and avoid `.` and `..` segments in saved config paths.
+space. An existing `./ci%20files/build.yml` also works. If the directory
+actually contains the characters `%20`, use the saved path
+`ci%2520files/build.yml`. GitLab uses the literal path. Use `/` for directory
+separators and prefer paths without `.` or `..` segments.
 
 In Jsonnet imports, use literal repository filenames and `/` between
 directories. The entry file's imports resolve from the repository root, even
