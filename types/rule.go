@@ -143,6 +143,9 @@ type RuleFilter struct {
 	Types  []enum.RuleType `json:"types"`
 	Sort   enum.RuleSort   `json:"sort"`
 	Order  enum.Order      `json:"order"`
+
+	// ExcludeIDs is set internally (never from the request) to leave out specific rules.
+	ExcludeIDs []int64 `json:"-"`
 }
 
 // Violation represents a single violation.

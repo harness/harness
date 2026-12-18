@@ -154,7 +154,7 @@ type cxrRuleStore struct {
 }
 
 func (s *cxrRuleStore) ListAllRepoRules(
-	_ context.Context, _ int64, ruleTypes ...enum.RuleType,
+	_ context.Context, _ int64, _ bool, ruleTypes ...enum.RuleType,
 ) ([]types.RuleInfoInternal, error) {
 	return cxrFilterRules(s.rules, s.err, ruleTypes), s.err
 }

@@ -105,6 +105,10 @@ func TestRuleStore(t *testing.T) {
 			{"by query", &types.RuleFilter{
 				ListQueryFilter: types.ListQueryFilter{Query: "TAG", Pagination: page.Pagination},
 			}, 1},
+			{"excluding one id", &types.RuleFilter{ListQueryFilter: page, ExcludeIDs: []int64{repoBranch.ID}}, 2},
+			{"excluding several ids", &types.RuleFilter{
+				ListQueryFilter: page, ExcludeIDs: []int64{repoBranch.ID, spaceTag.ID},
+			}, 1},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -137,7 +141,7 @@ func TestRuleStore(t *testing.T) {
 	})
 
 	t.Run("repo rules include the parent space and skip disabled rules", func(t *testing.T) {
-		all, err := rs.ListAllRepoRules(ctx, 1)
+		all, err := rs.ListAllRepoRules(ctx, 1, false)
 		require.NoError(t, err)
 		require.Len(t, all, 2, "the disabled repo rule and the rule of another space are excluded")
 
@@ -148,8 +152,33 @@ func TestRuleStore(t *testing.T) {
 		require.Equal(t, "space_1|", identifiers["space-tag"])
 		require.Equal(t, "|space_1/repo_1", identifiers["repo-branch"])
 
-		_, err = rs.ListAllRepoRules(ctx, 1, enum.RuleTypeBranch)
+		branch, err := rs.ListAllRepoRules(ctx, 1, false, enum.RuleTypeBranch)
 		require.NoError(t, err)
+		require.Len(t, branch, 1)
+		require.Equal(t, "repo-branch", branch[0].Identifier)
+	})
+
+	t.Run("repo rules in any state, filtered by type", func(t *testing.T) {
+		push, err := rs.ListAllRepoRules(ctx, 1, true, enum.RuleTypePush)
+		require.NoError(t, err)
+		require.Len(t, push, 1)
+		require.Equal(t, "repo-push", push[0].Identifier, "the disabled push rule is returned with anyState")
+
+		none, err := rs.ListAllRepoRules(ctx, 1, false, enum.RuleTypePush)
+		require.NoError(t, err)
+		require.Empty(t, none, "the disabled push rule is skipped without anyState")
+	})
+
+	t.Run("repo rules in any state", func(t *testing.T) {
+		all, err := rs.ListAllRepoRules(ctx, 1, true)
+		require.NoError(t, err)
+
+		identifiers := make([]string, 0, len(all))
+		for _, r := range all {
+			identifiers = append(identifiers, r.Identifier)
+		}
+		require.ElementsMatch(t, []string{"repo-branch", "repo-push", "space-tag"}, identifiers,
+			"the disabled repo rule is included, the rule of another space is not")
 	})
 
 	t.Run("only repo rules", func(t *testing.T) {

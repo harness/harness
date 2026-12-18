@@ -31,7 +31,6 @@ import (
 	"github.com/Masterminds/squirrel"
 	"github.com/guregu/null"
 	"github.com/jmoiron/sqlx"
-	"github.com/lib/pq"
 )
 
 var _ store.RuleStore = (*RuleStore)(nil)
@@ -371,7 +370,7 @@ WITH RECURSIVE
 	repo_info(repo_id, repo_uid, repo_space_id) AS (
 		SELECT repo_id, repo_uid, repo_parent_id
 		FROM repositories
-		WHERE repo_id = $1
+		WHERE repo_id = ?
 	),
 	space_parents(space_id, space_uid, space_parent_id) AS (
 		SELECT space_id, space_uid, space_parent_id
@@ -407,7 +406,7 @@ SELECT
 	,rule_definition
 FROM spaces_with_path
 INNER JOIN rules ON rules.rule_space_id = spaces_with_path.space_id
-WHERE rule_state IN ('active', 'monitor') %s
+WHERE %[1]s
 UNION ALL
 SELECT
 	 '' as "space_path"
@@ -422,42 +421,41 @@ SELECT
 FROM rules
 INNER JOIN repo_info ON repo_info.repo_id = rules.rule_repo_id
 INNER JOIN spaces_with_path ON spaces_with_path.space_id = repo_info.repo_space_id
-WHERE rule_state IN ('active', 'monitor') %s`
-
-var listRepoRulesQueryAll = fmt.Sprintf(listRepoRulesQuery, "", "")
-var listRepoRulesQueryTypesPg = fmt.Sprintf(listRepoRulesQuery, "AND rule_type = ANY($2)", "AND rule_type = ANY($2)")
+WHERE %[1]s`
 
 // ListAllRepoRules returns a list of all protection rules that can be applied on a repository.
 // This includes the rules defined directly on the repository and all those defined on the parent spaces.
+// Only enforced (active and monitor) rules are returned, unless anyState is set.
 func (s *RuleStore) ListAllRepoRules(
 	ctx context.Context,
 	repoID int64,
+	anyState bool,
 	ruleTypes ...enum.RuleType,
 ) ([]types.RuleInfoInternal, error) {
-	useRuleTypes := len(ruleTypes) > 0
-
-	usingPostgres := s.db.DriverName() == PostgresDriverName
-
-	query := listRepoRulesQueryAll
-	if useRuleTypes && usingPostgres {
-		query = listRepoRulesQueryTypesPg
+	cond := squirrel.And{}
+	if !anyState {
+		cond = append(cond, squirrel.Eq{"rule_state": []enum.RuleState{enum.RuleStateActive, enum.RuleStateMonitor}})
 	}
+	if len(ruleTypes) > 0 {
+		cond = append(cond, squirrel.Eq{"rule_type": ruleTypes})
+	}
+
+	where, condArgs, err := cond.ToSql()
+	if err != nil {
+		return nil, fmt.Errorf("failed to build repo rules condition: %w", err)
+	}
+
+	// The condition appears in both halves of the UNION, so its arguments are passed twice.
+	args := make([]any, 0, 1+2*len(condArgs))
+	args = append(args, repoID)
+	args = append(args, condArgs...)
+	args = append(args, condArgs...)
 
 	db := dbtx.GetAccessor(ctx, s.db)
+	query := db.Rebind(fmt.Sprintf(listRepoRulesQuery, where))
 
-	var err error
 	result := make([]ruleInfo, 0)
-	if useRuleTypes {
-		if usingPostgres {
-			err = db.SelectContext(ctx, &result, query, repoID, pq.Array(ruleTypes))
-		} else {
-			ruleTypeQuery := ruleTypeQuery(ruleTypes...)
-			query = fmt.Sprintf(listRepoRulesQuery, ruleTypeQuery, ruleTypeQuery)
-			err = db.SelectContext(ctx, &result, query, repoID)
-		}
-	} else {
-		err = db.SelectContext(ctx, &result, query, repoID)
-	}
+	err = db.SelectContext(ctx, &result, query, args...)
 	if err != nil {
 		return nil, database.ProcessSQLErrorf(ctx, err, "Failed executing custom list query")
 	}
@@ -539,24 +537,6 @@ func (s *RuleStore) UpdateParentSpace(
 	return count, nil
 }
 
-func ruleTypeQuery(ruleTypes ...enum.RuleType) string {
-	var b strings.Builder
-	b.WriteString(`AND rule_type IN (`)
-
-	for i, rt := range ruleTypes {
-		if i > 0 {
-			b.WriteString(`,`)
-		}
-		b.WriteByte('\'')
-		b.WriteString(string(rt))
-		b.WriteByte('\'')
-	}
-
-	b.WriteString(`)`)
-
-	return b.String()
-}
-
 func (*RuleStore) applyFilter(
 	stmt squirrel.SelectBuilder,
 	filter *types.RuleFilter,
@@ -575,6 +555,10 @@ func (*RuleStore) applyFilter(
 
 	if filter.Query != "" {
 		stmt = stmt.Where(PartialMatch("rule_uid", filter.Query))
+	}
+
+	if len(filter.ExcludeIDs) > 0 {
+		stmt = stmt.Where(squirrel.NotEq{"rule_id": filter.ExcludeIDs})
 	}
 
 	return stmt

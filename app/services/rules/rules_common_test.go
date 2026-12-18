@@ -42,25 +42,41 @@ func (r txRunner) WithTx(ctx context.Context, fn func(ctx context.Context) error
 type listingRuleStore struct {
 	store.RuleStore
 
-	rules    []types.Rule
-	count    int64
-	listErr  error
-	countErr error
+	rules       []types.Rule
+	count       int64
+	listErr     error
+	countErr    error
+	repoRules   []types.RuleInfoInternal
+	repoRuleErr error
 
-	gotParents []types.RuleParentInfo
-	countCalls int
+	gotParents     []types.RuleParentInfo
+	gotListFilter  *types.RuleFilter
+	gotCountFilter *types.RuleFilter
+	gotAnyState    bool
+	countCalls     int
 }
 
 func (f *listingRuleStore) List(
-	_ context.Context, parents []types.RuleParentInfo, _ *types.RuleFilter,
+	_ context.Context, parents []types.RuleParentInfo, filter *types.RuleFilter,
 ) ([]types.Rule, error) {
 	f.gotParents = parents
+	f.gotListFilter = filter
 	return f.rules, f.listErr
 }
 
-func (f *listingRuleStore) Count(context.Context, []types.RuleParentInfo, *types.RuleFilter) (int64, error) {
+func (f *listingRuleStore) Count(
+	_ context.Context, _ []types.RuleParentInfo, filter *types.RuleFilter,
+) (int64, error) {
 	f.countCalls++
+	f.gotCountFilter = filter
 	return f.count, f.countErr
+}
+
+func (f *listingRuleStore) ListAllRepoRules(
+	_ context.Context, _ int64, anyState bool, _ ...enum.RuleType,
+) ([]types.RuleInfoInternal, error) {
+	f.gotAnyState = anyState
+	return f.repoRules, f.repoRuleErr
 }
 
 type ancestorSpaceStore struct {
@@ -172,12 +188,14 @@ func TestGetParentInfo(t *testing.T) {
 	svc.repoStore = findRepoStore{repos: map[int64]*types.Repository{5: {ID: 5, ParentID: 50}}}
 
 	t.Run("repo", func(t *testing.T) {
-		got, err := svc.getParentInfoRepo(t.Context(), 5, false)
+		got, repo, err := svc.getParentInfoRepo(t.Context(), 5, false)
 		require.NoError(t, err)
+		require.Nil(t, repo)
 		require.Equal(t, []types.RuleParentInfo{{ID: 5, Type: enum.RuleParentRepo}}, got)
 
-		got, err = svc.getParentInfoRepo(t.Context(), 5, true)
+		got, repo, err = svc.getParentInfoRepo(t.Context(), 5, true)
 		require.NoError(t, err)
+		require.EqualValues(t, 5, repo.ID)
 		require.Equal(t, []types.RuleParentInfo{
 			{ID: 5, Type: enum.RuleParentRepo},
 			{ID: 20, Type: enum.RuleParentSpace},
@@ -186,11 +204,11 @@ func TestGetParentInfo(t *testing.T) {
 	})
 
 	t.Run("repo errors", func(t *testing.T) {
-		_, err := svc.getParentInfoRepo(t.Context(), 404, true)
+		_, _, err := svc.getParentInfoRepo(t.Context(), 404, true)
 		require.Error(t, err)
 
 		svc.spaceStore = ancestorSpaceStore{err: boom}
-		_, err = svc.getParentInfoRepo(t.Context(), 5, true)
+		_, _, err = svc.getParentInfoRepo(t.Context(), 5, true)
 		require.ErrorIs(t, err, boom)
 	})
 
@@ -268,6 +286,36 @@ func TestService_List(t *testing.T) {
 		require.Equal(t, int64(99), count)
 		require.Equal(t, 1, rs.countCalls)
 		require.Equal(t, []types.RuleParentInfo{{ID: 20, Type: enum.RuleParentSpace}}, rs.gotParents)
+	})
+
+	t.Run("inherited repo listing leaves out rules that don't target the repo", func(t *testing.T) {
+		svc, rs := setup(t, nil)
+		svc.repoStore = findRepoStore{repos: map[int64]*types.Repository{5: {ID: 5, ParentID: 50, Path: "acc/repo"}}}
+		rs.repoRules = []types.RuleInfoInternal{
+			{RuleInfo: types.RuleInfo{ID: 1, SpacePath: "acc"}, RepoTarget: json.RawMessage(`{}`)},
+			{RuleInfo: types.RuleInfo{ID: 2, SpacePath: "acc"},
+				RepoTarget: json.RawMessage(`{"include":{"patterns":["other-*"]}}`)},
+			{RuleInfo: types.RuleInfo{ID: 3, SpacePath: "acc"}, RepoTarget: json.RawMessage(`{"exclude":{"ids":[5]}}`)},
+			{RuleInfo: types.RuleInfo{ID: 4, RepoPath: "acc/repo"}, RepoTarget: json.RawMessage(`{"include":{"ids":[5]}}`)},
+		}
+
+		filter := &types.RuleFilter{
+			ListQueryFilter: types.ListQueryFilter{Pagination: types.Pagination{Page: 2, Size: 1}},
+		}
+		_, _, err := svc.List(t.Context(), 5, enum.RuleParentRepo, true, filter)
+		require.NoError(t, err)
+		require.True(t, rs.gotAnyState, "disabled rules are listed too, so they must be matched as well")
+		require.Equal(t, []int64{2, 3}, rs.gotListFilter.ExcludeIDs)
+		require.Equal(t, []int64{2, 3}, rs.gotCountFilter.ExcludeIDs)
+		require.Nil(t, filter.ExcludeIDs, "the caller's filter is not modified")
+
+		_, _, err = svc.List(t.Context(), 5, enum.RuleParentRepo, false, filter)
+		require.NoError(t, err)
+		require.Nil(t, rs.gotListFilter.ExcludeIDs, "own repo rules are listed without exclusions")
+
+		rs.repoRuleErr = boom
+		_, _, err = svc.List(t.Context(), 5, enum.RuleParentRepo, true, filter)
+		require.ErrorIs(t, err, boom)
 	})
 
 	t.Run("unsupported parent type", func(t *testing.T) {

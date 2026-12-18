@@ -90,6 +90,12 @@ func (f *svbRuleStore) Count(context.Context, []types.RuleParentInfo, *types.Rul
 	return f.count, f.countErr
 }
 
+func (f *svbRuleStore) ListAllRepoRules(
+	context.Context, int64, bool, ...enum.RuleType,
+) ([]types.RuleInfoInternal, error) {
+	return nil, nil
+}
+
 type svbRepoStore struct {
 	store.RepoStore
 

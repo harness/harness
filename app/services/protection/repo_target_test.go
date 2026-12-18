@@ -14,7 +14,13 @@
 
 package protection
 
-import "testing"
+import (
+	"encoding/json"
+	"slices"
+	"testing"
+
+	"github.com/harness/gitness/types"
+)
 
 func TestRepoTarget_Matches(t *testing.T) {
 	tests := []struct {
@@ -299,5 +305,32 @@ func TestRepoTarget_Matches(t *testing.T) {
 				t.Errorf("Matches(%d, %q, %q) = %v; want %v", tt.repoID, tt.repoPath, tt.spacePath, got, tt.wantMatch)
 			}
 		})
+	}
+}
+
+func TestRuleIDsNotTargetingRepo(t *testing.T) {
+	rule := func(id int64, spacePath, repoTarget string) types.RuleInfoInternal {
+		return types.RuleInfoInternal{
+			RuleInfo:   types.RuleInfo{ID: id, SpacePath: spacePath},
+			RepoTarget: json.RawMessage(repoTarget),
+		}
+	}
+
+	rules := []types.RuleInfoInternal{
+		rule(1, "acc", `{}`),
+		rule(2, "acc", `{"include":{"ids":[7]}}`),
+		rule(3, "acc", `{"include":{"ids":[8]}}`),
+		rule(4, "acc", `{"include":{"patterns":["org/repo"]}}`),
+		rule(5, "acc/org", `{"exclude":{"patterns":["repo"]}}`),
+		rule(6, "acc", `not json`),
+	}
+
+	got := RuleIDsNotTargetingRepo(rules, 7, "acc/org/repo")
+	if !slices.Equal(got, []int64{3, 5}) {
+		t.Errorf("got %v, want [3 5]", got)
+	}
+
+	if empty := RuleIDsNotTargetingRepo(nil, 7, "acc/org/repo"); empty != nil {
+		t.Errorf("got %v, want nil", empty)
 	}
 }

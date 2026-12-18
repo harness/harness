@@ -835,9 +835,11 @@ type (
 		) ([]types.Rule, error)
 
 		// ListAllRepoRules returns a list of all protection rules that can be applied on a repository.
+		// Only enforced (active and monitor) rules are returned, unless anyState is set.
 		ListAllRepoRules(
 			ctx context.Context,
 			repoID int64,
+			anyState bool,
 			ruleTypes ...enum.RuleType,
 		) ([]types.RuleInfoInternal, error)
 

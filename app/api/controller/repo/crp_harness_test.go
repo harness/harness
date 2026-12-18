@@ -171,7 +171,7 @@ func (s *crpRuleStore) Count(context.Context, []types.RuleParentInfo, *types.Rul
 }
 
 func (s *crpRuleStore) ListAllRepoRules(
-	context.Context, int64, ...enum.RuleType,
+	context.Context, int64, bool, ...enum.RuleType,
 ) ([]types.RuleInfoInternal, error) {
 	return s.rules, s.err
 }

@@ -263,7 +263,9 @@ type sv5RuleStore struct {
 	rules []types.RuleInfoInternal
 }
 
-func (f *sv5RuleStore) ListAllRepoRules(context.Context, int64, ...enum.RuleType) ([]types.RuleInfoInternal, error) {
+func (f *sv5RuleStore) ListAllRepoRules(
+	context.Context, int64, bool, ...enum.RuleType,
+) ([]types.RuleInfoInternal, error) {
 	return f.rules, nil
 }
 

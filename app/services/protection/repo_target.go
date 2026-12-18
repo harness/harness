@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/harness/gitness/types"
 )
 
 type RepoTargetFilter struct {
@@ -131,4 +133,22 @@ func matchesRepo(rawPattern json.RawMessage, repoID int64, repoPath, spacePath s
 	}
 
 	return repoTarget.Matches(repoID, repoPath, spacePath), nil
+}
+
+// RuleIDsNotTargetingRepo returns IDs of the rules whose repo target doesn't select the repository.
+// It applies the same check as rule enforcement. Rules with an unparsable repo target are not returned.
+func RuleIDsNotTargetingRepo(
+	rules []types.RuleInfoInternal,
+	repoID int64,
+	repoPath string,
+) []int64 {
+	var ids []int64
+	for i := range rules {
+		matched, err := matchesRepo(rules[i].RepoTarget, repoID, repoPath, rules[i].SpacePath)
+		if err == nil && !matched {
+			ids = append(ids, rules[i].ID)
+		}
+	}
+
+	return ids
 }

@@ -224,7 +224,7 @@ func (m *Manager) ListRepoRules(
 	repoID int64,
 	ruleTypes ...enum.RuleType,
 ) ([]types.RuleInfoInternal, error) {
-	ruleInfos, err := m.ruleStore.ListAllRepoRules(ctx, repoID, ruleTypes...)
+	ruleInfos, err := m.ruleStore.ListAllRepoRules(ctx, repoID, false, ruleTypes...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list rules for repository: %w", err)
 	}

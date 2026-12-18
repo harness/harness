@@ -44,7 +44,7 @@ type svcRuleStore struct {
 }
 
 func (s *svcRuleStore) ListAllRepoRules(
-	_ context.Context, repoID int64, ruleTypes ...enum.RuleType,
+	_ context.Context, repoID int64, _ bool, ruleTypes ...enum.RuleType,
 ) ([]types.RuleInfoInternal, error) {
 	s.repoID = repoID
 	s.types = ruleTypes
