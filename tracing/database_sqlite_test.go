@@ -28,6 +28,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
+	"go.opentelemetry.io/otel/trace"
 
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -44,14 +45,17 @@ func TestOpenDB(t *testing.T) {
 			require.NoError(t, err)
 			defer db.Close()
 
-			_, err = db.ExecContext(context.Background(), "SELECT 1")
+			ctx, parent := otel.Tracer("test").Start(context.Background(), "parent")
+			defer parent.End()
+
+			_, err = db.ExecContext(ctx, "SELECT 1")
 			require.NoError(t, err)
 
 			var v int
-			err = db.QueryRowContext(context.Background(), "SELECT 1 WHERE 1 = 0").Scan(&v)
+			err = db.QueryRowContext(ctx, "SELECT 1 WHERE 1 = 0").Scan(&v)
 			require.Error(t, err)
 
-			_, err = db.ExecContext(context.Background(), "INVALID SQL")
+			_, err = db.ExecContext(ctx, "INVALID SQL")
 			require.Error(t, err)
 
 			var found bool
@@ -76,9 +80,12 @@ func TestOpenDBOmitsArguments(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close()
 
+	ctx, parent := otel.Tracer("test").Start(context.Background(), "parent")
+	defer parent.End()
+
 	const secret = "s3cr3t-token-value"
 	var v string
-	err = db.QueryRowContext(context.Background(), "SELECT ?", secret).Scan(&v)
+	err = db.QueryRowContext(ctx, "SELECT ?", secret).Scan(&v)
 	require.NoError(t, err)
 	require.Equal(t, secret, v)
 
@@ -95,6 +102,31 @@ func TestOpenDBOmitsArguments(t *testing.T) {
 		}
 	}
 	assert.Positive(t, statements, "the statement text should be recorded")
+}
+
+func TestOpenDBSkipsStatementsWithoutRecordingParent(t *testing.T) {
+	resetGlobals(t)
+
+	recorder := tracetest.NewSpanRecorder()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)))
+
+	db, err := OpenDB("sqlite3", "file::memory:", true)
+	require.NoError(t, err)
+	defer db.Close()
+
+	_, err = db.ExecContext(context.Background(), "SELECT 1")
+	require.NoError(t, err)
+
+	// A sampled-out request carries a span context, but its span isn't recording.
+	_, parent := otel.Tracer("test").Start(context.Background(), "parent")
+	notRecording := trace.ContextWithSpanContext(context.Background(), parent.SpanContext())
+	parent.End()
+	_, err = db.ExecContext(notRecording, "SELECT 1")
+	require.NoError(t, err)
+
+	for _, span := range recorder.Ended() {
+		assert.NotEqual(t, "sql.conn.exec", span.Name())
+	}
 }
 
 func TestDBSystemAttribute(t *testing.T) {

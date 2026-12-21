@@ -67,8 +67,10 @@ func TestConnectAndMigrateWithTracing(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, tracedMigrated)
 
-			_, err = tracedDB.ExecContext(ctx, "SELECT 1")
+			spanCtx, parent := otel.Tracer("test").Start(ctx, "parent")
+			_, err = tracedDB.ExecContext(spanCtx, "SELECT 1")
 			require.NoError(t, err)
+			parent.End()
 			assert.NoError(t, tracedDB.Close())
 
 			assert.Equal(t, traced, hasStatementSpan(recorder.Ended()))

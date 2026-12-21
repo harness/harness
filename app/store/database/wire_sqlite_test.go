@@ -42,7 +42,8 @@ func TestProvideDatabase(t *testing.T) {
 			otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)))
 			t.Cleanup(func() { otel.SetTracerProvider(previous) })
 
-			ctx := context.Background()
+			ctx, parent := otel.Tracer("test").Start(context.Background(), "parent")
+			defer parent.End()
 			db, err := ProvideDatabase(ctx, database.Config{
 				Driver:          "sqlite3",
 				Datasource:      "file::memory:",
