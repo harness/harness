@@ -238,7 +238,8 @@ func (s *Service) Merge(
 		}
 
 		if pr.SubState == enum.PullReqSubStateAutoMerge {
-			pr, err = s.Disable(ctx, targetRepo, pr.Number)
+			// No auto-merge disabled activity here: the merge queue activity records the change.
+			pr, err = s.disable(ctx, targetRepo, pr.Number, false)
 			if err != nil {
 				return nil, false, fmt.Errorf("failed to disable auto-merge on pull request: %w", err)
 			}

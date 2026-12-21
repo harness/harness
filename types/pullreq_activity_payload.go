@@ -74,6 +74,8 @@ var allPullReqActivityPayloads = func(
 	func() PullReqActivityPayload { return &PullRequestActivityPayloadNonUniqueMergeBase{} },
 	func() PullReqActivityPayload { return &PullRequestActivityPayloadAutoMergeDisabled{} },
 	func() PullReqActivityPayload { return &PullRequestActivityPayloadAutoMergeDisabledBranchUpdate{} },
+	func() PullReqActivityPayload { return &PullRequestActivityPayloadAutoMergeEnabled{} },
+	func() PullReqActivityPayload { return &PullRequestActivityPayloadAutoMergeDisabledManually{} },
 	func() PullReqActivityPayload { return &PullRequestActivityPayloadMergeQueueAdd{} },
 	func() PullReqActivityPayload { return &PullRequestActivityPayloadMergeQueueRemove{} },
 	func() PullReqActivityPayload { return &PullRequestActivityPayloadCodeOwnerRecommendations{} },
@@ -304,6 +306,23 @@ type PullRequestActivityPayloadAutoMergeDisabledBranchUpdate struct {
 
 func (a *PullRequestActivityPayloadAutoMergeDisabledBranchUpdate) ActivityType() enum.PullReqActivityType {
 	return enum.PullReqActivityTypeAutoMergeDisabledBranchUpdate
+}
+
+// PullRequestActivityPayloadAutoMergeEnabled records a principal enabling auto-merge on a pull request.
+type PullRequestActivityPayloadAutoMergeEnabled struct {
+	MergeMethod enum.MergeMethod `json:"merge_method"`
+}
+
+func (a *PullRequestActivityPayloadAutoMergeEnabled) ActivityType() enum.PullReqActivityType {
+	return enum.PullReqActivityTypeAutoMergeEnabled
+}
+
+// PullRequestActivityPayloadAutoMergeDisabledManually records a principal disabling auto-merge on a pull request.
+// Auto-merge disabled by the system has its own activity types, with the reason for it.
+type PullRequestActivityPayloadAutoMergeDisabledManually struct{}
+
+func (a *PullRequestActivityPayloadAutoMergeDisabledManually) ActivityType() enum.PullReqActivityType {
+	return enum.PullReqActivityTypeAutoMergeDisabled
 }
 
 type PullRequestActivityPayloadMergeQueueAdd struct {

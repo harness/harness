@@ -28,6 +28,8 @@ import (
 	"github.com/harness/gitness/errors"
 	"github.com/harness/gitness/types"
 	"github.com/harness/gitness/types/enum"
+
+	"github.com/rs/zerolog/log"
 )
 
 type AutoMergeEnableInput struct {
@@ -182,6 +184,7 @@ func (c *Controller) AutoMergeEnable(
 		}
 
 		pr.SubState = enum.PullReqSubStateAutoMerge
+		pr.ActivitySeq++
 		err = c.pullreqStore.Update(ctx, pr)
 		if err != nil {
 			return fmt.Errorf("failed to update pull request: %w", err)
@@ -196,6 +199,14 @@ func (c *Controller) AutoMergeEnable(
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to enable auto merge for the pull request: %w", err)
+	}
+
+	payload := &types.PullRequestActivityPayloadAutoMergeEnabled{
+		MergeMethod: autoMerge.MergeMethod,
+	}
+	if _, errAct := c.activityStore.CreateWithPayload(ctx, pr, session.Principal.ID, payload, nil); errAct != nil {
+		// non-critical error
+		log.Ctx(ctx).Err(errAct).Msg("failed to write pull request activity after enabling auto-merge")
 	}
 
 	c.sseStreamer.Publish(ctx, targetRepo.ParentID, enum.SSETypePullReqAutoMergeEnabled, pr)

@@ -341,6 +341,71 @@ func TestCprAutoMerge(t *testing.T) {
 	})
 }
 
+func cprActivities(e *cprEnv, prID int64) []*types.PullReqActivity {
+	e.t.Helper()
+
+	list, err := e.activityStore.List(e.ctx, prID, &types.PullReqActivityFilter{})
+	require.NoError(e.t, err)
+
+	return list
+}
+
+func TestCprAutoMerge_Activity(t *testing.T) {
+	e := cprSetup(t)
+	require.NoError(t, e.ctrl.settings.RepoSet(e.ctx, e.repo.ID, settings.KeyAutoMergeEnabled, true))
+	e.createBranchRule("cpr-approvals", cprApprovalRule)
+
+	pr := e.createPR()
+	cprMockMergeReads(e, pr)
+
+	_, err := e.ctrl.AutoMergeEnable(e.ctx, e.session(e.author), e.repoRef(), pr.Number,
+		&AutoMergeEnableInput{Method: enum.MergeMethodSquash})
+	require.NoError(t, err)
+
+	require.NoError(t, e.ctrl.AutoMergeDisable(e.ctx, e.session(e.reviewer), e.repoRef(), pr.Number))
+
+	acts := cprActivities(e, pr.ID)
+	require.Len(t, acts, 2)
+
+	enabled := acts[0]
+	require.Equal(t, enum.PullReqActivityTypeAutoMergeEnabled, enabled.Type)
+	require.Equal(t, enum.PullReqActivityKindSystem, enabled.Kind)
+	require.Equal(t, e.author.ID, enabled.CreatedBy)
+	payload, err := enabled.GetPayload()
+	require.NoError(t, err)
+	require.Equal(t, &types.PullRequestActivityPayloadAutoMergeEnabled{MergeMethod: enum.MergeMethodSquash}, payload)
+
+	disabled := acts[1]
+	require.Equal(t, enum.PullReqActivityTypeAutoMergeDisabled, disabled.Type)
+	require.Equal(t, enum.PullReqActivityKindSystem, disabled.Kind)
+	require.Equal(t, e.reviewer.ID, disabled.CreatedBy)
+	require.Greater(t, disabled.Order, enabled.Order)
+
+	prAfter, err := e.pullreqStore.Find(e.ctx, pr.ID)
+	require.NoError(t, err)
+	require.Equal(t, disabled.Order, prAfter.ActivitySeq)
+}
+
+// TestCprAutoMerge_ActivityMovedToMergeQueue verifies that a pull request moved from auto-merge to the merge queue
+// gets only the merge queue activity, and not a misleading auto-merge disabled one.
+func TestCprAutoMerge_ActivityMovedToMergeQueue(t *testing.T) {
+	e := cprSetup(t)
+	require.NoError(t, e.ctrl.settings.RepoSet(e.ctx, e.repo.ID, settings.KeyAutoMergeEnabled, true))
+	e.createBranchRule("cpr-mq", cprMergeQueue)
+
+	pr := e.createPR(func(p *types.PullReq) { p.SubState = enum.PullReqSubStateAutoMerge })
+	cprMockMergeReads(e, pr)
+
+	resp, err := e.ctrl.AutoMergeEnable(e.ctx, e.session(e.author), e.repoRef(), pr.Number,
+		&AutoMergeEnableInput{Method: enum.MergeMethodMerge})
+	require.NoError(t, err)
+	require.Equal(t, enum.PullReqSubStateMergeQueue, resp.PullReqSubState)
+
+	acts := cprActivities(e, pr.ID)
+	require.Len(t, acts, 1)
+	require.Equal(t, enum.PullReqActivityTypeMergeQueueAdd, acts[0].Type)
+}
+
 func TestCprAutoMergeEnable_MergesImmediately(t *testing.T) {
 	e := cprSetup(t)
 	require.NoError(t, e.ctrl.settings.RepoSet(e.ctx, e.repo.ID, settings.KeyAutoMergeEnabled, true))

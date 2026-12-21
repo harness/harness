@@ -23,6 +23,8 @@ import (
 	"github.com/harness/gitness/store/database/dbtx"
 	"github.com/harness/gitness/types"
 	"github.com/harness/gitness/types/enum"
+
+	"github.com/rs/zerolog/log"
 )
 
 var (
@@ -31,12 +33,35 @@ var (
 	ErrNotInAutoMerge = errors.New("not in auto merge mode")
 )
 
-// Disable disables auto-merge on a pull request. The PR must be open
-// and in the auto-merge substate, otherwise an error is returned.
+// Disable disables auto-merge on a pull request on behalf of the principal and records it in the PR activity.
+// The PR must be open and in the auto-merge substate, otherwise an error is returned.
 func (s *Service) Disable(
+	ctx context.Context,
+	principalID int64,
+	targetRepo *types.RepositoryCore,
+	prNumber int64,
+) (*types.PullReq, error) {
+	pr, err := s.disable(ctx, targetRepo, prNumber, true)
+	if err != nil {
+		return nil, err
+	}
+
+	payload := &types.PullRequestActivityPayloadAutoMergeDisabledManually{}
+	if _, errAct := s.activityStore.CreateWithPayload(ctx, pr, principalID, payload, nil); errAct != nil {
+		// non-critical error
+		log.Ctx(ctx).Err(errAct).Msg("failed to write pull request activity after disabling auto-merge")
+	}
+
+	return pr, nil
+}
+
+// disable clears the auto-merge substate of a pull request and deletes its auto-merge entry.
+// If reserveActivitySeq is set, it also reserves the order number for an activity entry that the caller writes.
+func (s *Service) disable(
 	ctx context.Context,
 	targetRepo *types.RepositoryCore,
 	prNumber int64,
+	reserveActivitySeq bool,
 ) (*types.PullReq, error) {
 	var pr *types.PullReq
 
@@ -61,6 +86,9 @@ func (s *Service) Disable(
 		}
 
 		pr.SubState = enum.PullReqSubStateNone
+		if reserveActivitySeq {
+			pr.ActivitySeq++
+		}
 
 		err = s.pullreqStore.Update(ctx, pr)
 		if err != nil {

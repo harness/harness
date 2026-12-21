@@ -36,7 +36,7 @@ func (c *Controller) AutoMergeDisable(
 		return fmt.Errorf("failed to acquire access to target repo: %w", err)
 	}
 
-	pr, err := c.autoMergeService.Disable(ctx, targetRepo, pullreqNum)
+	pr, err := c.autoMergeService.Disable(ctx, session.Principal.ID, targetRepo, pullreqNum)
 	if errors.Is(err, automerge.ErrPullReqNotOpen) {
 		return usererror.BadRequest("Pull request must be open.")
 	}

@@ -119,6 +119,8 @@ const (
 	PullReqActivityTypeNonUniqueMergeBase              PullReqActivityType = "non-unique-merge-base"
 	PullReqActivityTypeAutoMergeUnsupportedMergeMethod PullReqActivityType = "auto-merge-unsupported-merge-method"
 	PullReqActivityTypeAutoMergeDisabledBranchUpdate   PullReqActivityType = "auto-merge-disabled-branch-update"
+	PullReqActivityTypeAutoMergeEnabled                PullReqActivityType = "auto-merge-enabled"
+	PullReqActivityTypeAutoMergeDisabled               PullReqActivityType = "auto-merge-disabled"
 	PullReqActivityTypeMergeQueueAdd                   PullReqActivityType = "merge-queue-added"
 	PullReqActivityTypeMergeQueueRemove                PullReqActivityType = "merge-queue-removed"
 	PullReqActivityTypeTargetBranchDeleted             PullReqActivityType = "target-branch-deleted"
@@ -145,6 +147,8 @@ var pullReqActivityTypes = sortEnum([]PullReqActivityType{
 	PullReqActivityTypeNonUniqueMergeBase,
 	PullReqActivityTypeAutoMergeUnsupportedMergeMethod,
 	PullReqActivityTypeAutoMergeDisabledBranchUpdate,
+	PullReqActivityTypeAutoMergeEnabled,
+	PullReqActivityTypeAutoMergeDisabled,
 	PullReqActivityTypeMergeQueueAdd,
 	PullReqActivityTypeMergeQueueRemove,
 	PullReqActivityTypeTargetBranchDeleted,

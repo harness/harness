@@ -98,6 +98,28 @@ func (f *svbAutoMergeStore) Delete(context.Context, int64) (bool, error) {
 	return true, f.deleteErr
 }
 
+type svbActivityStore struct {
+	store.PullReqActivityStore
+
+	err         error
+	pr          *types.PullReq
+	principalID int64
+	payload     types.PullReqActivityPayload
+}
+
+func (f *svbActivityStore) CreateWithPayload(
+	_ context.Context,
+	pr *types.PullReq,
+	principalID int64,
+	payload types.PullReqActivityPayload,
+	_ *types.PullReqActivityMetadata,
+) (*types.PullReqActivity, error) {
+	f.pr = pr
+	f.principalID = principalID
+	f.payload = payload
+	return &types.PullReqActivity{}, f.err
+}
+
 type svbPrincipalStore struct {
 	store.PrincipalStore
 
@@ -154,60 +176,89 @@ func TestSvbDisable(t *testing.T) {
 	ctx := context.Background()
 	repo := &types.RepositoryCore{ID: 1}
 
-	newSvc := func(pr *types.PullReq) (*Service, *svbPullReqStore, *svbAutoMergeStore) {
+	const principalID = int64(99)
+
+	newSvc := func(pr *types.PullReq) (*Service, *svbPullReqStore, *svbAutoMergeStore, *svbActivityStore) {
 		ps := &svbPullReqStore{pr: pr}
 		as := &svbAutoMergeStore{}
-		return &Service{tx: svbTx{}, pullreqStore: ps, autoMergeStore: as}, ps, as
+		acts := &svbActivityStore{}
+		return &Service{tx: svbTx{}, pullreqStore: ps, autoMergeStore: as, activityStore: acts}, ps, as, acts
 	}
 
 	t.Run("disables", func(t *testing.T) {
-		svc, ps, as := newSvc(svbOpenPR())
-		pr, err := svc.Disable(ctx, repo, 7)
+		svc, ps, as, acts := newSvc(svbOpenPR())
+		pr, err := svc.Disable(ctx, principalID, repo, 7)
 		require.NoError(t, err)
 		require.Equal(t, enum.PullReqSubStateNone, pr.SubState)
 		require.Same(t, ps.updated, pr)
 		require.True(t, as.deleted)
+		require.Equal(t, int64(1), pr.ActivitySeq)
+		require.Same(t, pr, acts.pr)
+		require.Equal(t, principalID, acts.principalID)
+		require.IsType(t, &types.PullRequestActivityPayloadAutoMergeDisabledManually{}, acts.payload)
+	})
+
+	t.Run("activity failure is not fatal", func(t *testing.T) {
+		svc, _, as, acts := newSvc(svbOpenPR())
+		acts.err = errSvbBoom
+		pr, err := svc.Disable(ctx, principalID, repo, 7)
+		require.NoError(t, err)
+		require.Equal(t, enum.PullReqSubStateNone, pr.SubState)
+		require.True(t, as.deleted)
+	})
+
+	t.Run("internal disable writes no activity", func(t *testing.T) {
+		svc, _, as, acts := newSvc(svbOpenPR())
+		pr, err := svc.disable(ctx, repo, 7, false)
+		require.NoError(t, err)
+		require.Equal(t, enum.PullReqSubStateNone, pr.SubState)
+		require.True(t, as.deleted)
+		require.Zero(t, pr.ActivitySeq)
+		require.Nil(t, acts.payload)
 	})
 
 	t.Run("not open", func(t *testing.T) {
 		pr := svbOpenPR()
 		pr.State = enum.PullReqStateClosed
-		svc, _, _ := newSvc(pr)
-		_, err := svc.Disable(ctx, repo, 7)
+		svc, _, _, acts := newSvc(pr)
+		_, err := svc.Disable(ctx, principalID, repo, 7)
 		require.ErrorIs(t, err, ErrPullReqNotOpen)
+		require.Nil(t, acts.payload)
 	})
 
 	t.Run("draft", func(t *testing.T) {
 		pr := svbOpenPR()
 		pr.IsDraft = true
-		svc, _, _ := newSvc(pr)
-		_, err := svc.Disable(ctx, repo, 7)
+		svc, _, _, _ := newSvc(pr)
+		_, err := svc.Disable(ctx, principalID, repo, 7)
 		require.ErrorIs(t, err, ErrPullReqDraft)
 	})
 
 	t.Run("not in auto merge", func(t *testing.T) {
 		pr := svbOpenPR()
 		pr.SubState = enum.PullReqSubStateNone
-		svc, _, _ := newSvc(pr)
-		_, err := svc.Disable(ctx, repo, 7)
+		svc, _, _, acts := newSvc(pr)
+		_, err := svc.Disable(ctx, principalID, repo, 7)
 		require.ErrorIs(t, err, ErrNotInAutoMerge)
+		require.Nil(t, acts.payload)
 	})
 
 	t.Run("store failures", func(t *testing.T) {
-		svc, ps, _ := newSvc(svbOpenPR())
+		svc, ps, _, _ := newSvc(svbOpenPR())
 		ps.findErr = errSvbBoom
-		_, err := svc.Disable(ctx, repo, 7)
+		_, err := svc.Disable(ctx, principalID, repo, 7)
 		require.ErrorIs(t, err, errSvbBoom)
 
-		svc, ps, _ = newSvc(svbOpenPR())
+		svc, ps, _, _ = newSvc(svbOpenPR())
 		ps.updateErr = errSvbBoom
-		_, err = svc.Disable(ctx, repo, 7)
+		_, err = svc.Disable(ctx, principalID, repo, 7)
 		require.ErrorIs(t, err, errSvbBoom)
 
-		svc, _, as := newSvc(svbOpenPR())
+		svc, _, as, acts := newSvc(svbOpenPR())
 		as.deleteErr = errSvbBoom
-		_, err = svc.Disable(ctx, repo, 7)
+		_, err = svc.Disable(ctx, principalID, repo, 7)
 		require.ErrorIs(t, err, errSvbBoom)
+		require.Nil(t, acts.payload)
 	})
 }
 

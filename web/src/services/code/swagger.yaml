@@ -5617,7 +5617,9 @@ paths:
         schema:
           items:
             enum:
+            - auto-merge-disabled
             - auto-merge-disabled-branch-update
+            - auto-merge-enabled
             - auto-merge-unsupported-merge-method
             - branch-delete
             - branch-restore
@@ -15167,7 +15169,9 @@ components:
       type: string
     EnumPullReqActivityType:
       enum:
+      - auto-merge-disabled
       - auto-merge-disabled-branch-update
+      - auto-merge-enabled
       - auto-merge-unsupported-merge-method
       - branch-delete
       - branch-restore
