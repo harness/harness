@@ -95,6 +95,29 @@ func TestProvideEventsConfigTracing(t *testing.T) {
 	assert.True(t, ProvideEventsConfig(cfg).Tracing)
 }
 
+func TestProvideDatabaseConfigTracing(t *testing.T) {
+	tests := []struct {
+		name      string
+		exporter  string
+		dbEnabled bool
+		want      bool
+	}{
+		{name: "off"},
+		{name: "exporter only", exporter: testTracingExporter},
+		{name: "flag only", dbEnabled: true},
+		{name: "flag with exporter none", exporter: "none", dbEnabled: true},
+		{name: "flag with exporter", exporter: testTracingExporter, dbEnabled: true, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &types.Config{}
+			cfg.Tracing.Exporter = tt.exporter
+			cfg.Tracing.DBEnabled = tt.dbEnabled
+			assert.Equal(t, tt.want, ProvideDatabaseConfig(cfg).TraceStatements)
+		})
+	}
+}
+
 func TestProvideJobsConfigTracing(t *testing.T) {
 	cfg := &types.Config{}
 	assert.False(t, ProvideJobsConfig(cfg).Tracing)

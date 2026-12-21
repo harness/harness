@@ -18,11 +18,12 @@ package database
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"net/url"
 	"time"
+
+	"github.com/harness/gitness/tracing"
 
 	"github.com/Masterminds/squirrel"
 	"github.com/jmoiron/sqlx"
@@ -42,12 +43,16 @@ var Builder = squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar)
 
 // Connect to a database and verify with a ping.
 func Connect(ctx context.Context, driver string, datasource string) (*sqlx.DB, error) {
+	return connect(ctx, driver, datasource, false)
+}
+
+func connect(ctx context.Context, driver string, datasource string, traceStatements bool) (*sqlx.DB, error) {
 	datasource, err := prepareDatasourceForDriver(driver, datasource)
 	if err != nil {
 		return nil, fmt.Errorf("failed to prepare datasource: %w", err)
 	}
 
-	db, err := sql.Open(driver, datasource)
+	db, err := tracing.OpenDB(driver, datasource, traceStatements)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open the db: %w", err)
 	}
@@ -69,7 +74,18 @@ func ConnectAndMigrate(
 	datasource string,
 	migrators ...Migrator,
 ) (*sqlx.DB, error) {
-	dbx, err := Connect(ctx, driver, datasource)
+	return ConnectAndMigrateWithTracing(ctx, driver, datasource, false, migrators...)
+}
+
+// ConnectAndMigrateWithTracing is ConnectAndMigrate, with a span for every statement if traceStatements is set.
+func ConnectAndMigrateWithTracing(
+	ctx context.Context,
+	driver string,
+	datasource string,
+	traceStatements bool,
+	migrators ...Migrator,
+) (*sqlx.DB, error) {
+	dbx, err := connect(ctx, driver, datasource, traceStatements)
 	if err != nil {
 		return nil, err
 	}

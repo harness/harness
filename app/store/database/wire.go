@@ -104,10 +104,11 @@ func migrator(ctx context.Context, db *sqlx.DB) error {
 
 // ProvideDatabase provides a database connection.
 func ProvideDatabase(ctx context.Context, config database.Config) (*sqlx.DB, error) {
-	dbx, err := database.ConnectAndMigrate(
+	dbx, err := database.ConnectAndMigrateWithTracing(
 		ctx,
 		config.Driver,
 		config.Datasource,
+		config.TraceStatements,
 		migrator,
 	)
 	if err != nil {

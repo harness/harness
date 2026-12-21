@@ -59,6 +59,8 @@ type Config struct {
 		HTTPGRPCEnabled bool `envconfig:"GITNESS_HTTP_GRPC_TRACING_ENABLED"`
 		// RedisEnabled traces Redis commands and the event streams, if tracing is on.
 		RedisEnabled bool `envconfig:"GITNESS_REDIS_TRACING_ENABLED"`
+		// DBEnabled traces database statements, the highest-volume spans, if tracing is on.
+		DBEnabled bool `envconfig:"GITNESS_DB_TRACING_ENABLED"`
 		// AppSpansEnabled traces background jobs, if tracing is on. Git commands are traced as part of a traced
 		// request or job.
 		AppSpansEnabled bool `envconfig:"GITNESS_APP_SPANS_TRACING_ENABLED"`

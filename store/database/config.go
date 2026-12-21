@@ -20,6 +20,8 @@ import "time"
 type Config struct {
 	Driver     string
 	Datasource string
+	// TraceStatements creates a span for every database statement.
+	TraceStatements bool
 
 	// Connection pool sizing. Values <= 0 fall back to the pool package defaults.
 	MaxOpenConns    int

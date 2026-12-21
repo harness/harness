@@ -274,6 +274,7 @@ func ProvideDatabaseConfig(config *types.Config) database.Config {
 	return database.Config{
 		Driver:          config.Database.Driver,
 		Datasource:      config.Database.Datasource,
+		TraceStatements: tracing.Enabled(config.Tracing.Exporter) && config.Tracing.DBEnabled,
 		MaxOpenConns:    config.Database.MaxOpenConns,
 		MaxIdleConns:    config.Database.MaxIdleConns,
 		ConnMaxLifetime: config.Database.ConnMaxLifetime,
