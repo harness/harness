@@ -151,6 +151,7 @@ func (s *Service) updateMergeData(
 	if err != nil {
 		return err
 	}
+	ctx = withRepoContext(ctx, targetRepo.Path)
 
 	writeParams, err := createRPCSystemReferencesWriteParams(ctx, s.urlProvider, targetRepo.ID, targetRepo.GitUID)
 	if err != nil {

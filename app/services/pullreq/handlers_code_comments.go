@@ -47,6 +47,7 @@ func (s *Service) updateCodeComments(ctx context.Context,
 	if err != nil {
 		return fmt.Errorf("failed to get repo git info: %w", err)
 	}
+	ctx = withRepoContext(ctx, repoGit.Path)
 
 	var codeComments []*types.CodeComment
 

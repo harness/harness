@@ -69,6 +69,7 @@ func (s *Service) updatePullReqOnBranchUpdate(ctx context.Context,
 		if err != nil {
 			return fmt.Errorf("failed to get repo git info: %w", err)
 		}
+		ctx = withRepoContext(ctx, repo.Path)
 
 		commit, err := s.git.GetCommit(ctx, &git.GetCommitParams{
 			ReadParams: git.ReadParams{RepoUID: repo.GitUID},
@@ -96,10 +97,12 @@ func (s *Service) updatePullReqOnBranchUpdate(ctx context.Context,
 		if err != nil {
 			return fmt.Errorf("failed to get target repo git info: %w", err)
 		}
+		repoCtx := withRepoContext(ctx, targetRepo.Path)
 
 		readParams := git.CreateReadParams(targetRepo)
 
-		writeParams, err := createRPCSystemReferencesWriteParams(ctx, s.urlProvider, targetRepo.ID, targetRepo.GitUID)
+		writeParams, err := createRPCSystemReferencesWriteParams(
+			repoCtx, s.urlProvider, targetRepo.ID, targetRepo.GitUID)
 		if err != nil {
 			return fmt.Errorf("failed to generate target repo write params: %w", err)
 		}
@@ -134,7 +137,7 @@ func (s *Service) updatePullReqOnBranchUpdate(ctx context.Context,
 				return fmt.Errorf("failed to get source repo git info: %w", err)
 			}
 
-			_, err = s.git.FetchObjects(ctx, &git.FetchObjectsParams{
+			_, err = s.git.FetchObjects(repoCtx, &git.FetchObjectsParams{
 				WriteParams: writeParams,
 				Source:      sourceRepo.GitUID,
 				ObjectSHAs:  []sha.SHA{newSHA},
@@ -146,7 +149,7 @@ func (s *Service) updatePullReqOnBranchUpdate(ctx context.Context,
 
 		// Update pull request's head reference.
 
-		err = s.git.UpdateRef(ctx, git.UpdateRefParams{
+		err = s.git.UpdateRef(repoCtx, git.UpdateRefParams{
 			WriteParams: writeParams,
 			Name:        strconv.Itoa(int(pr.Number)),
 			Type:        gitenum.RefTypePullReqHead,
@@ -159,7 +162,7 @@ func (s *Service) updatePullReqOnBranchUpdate(ctx context.Context,
 
 		// Check if the merge base has changed
 
-		targetRef, err := s.git.GetRef(ctx, git.GetRefParams{
+		targetRef, err := s.git.GetRef(repoCtx, git.GetRefParams{
 			ReadParams: readParams,
 			Name:       pr.TargetBranch,
 			Type:       gitenum.RefTypeBranch,
@@ -170,7 +173,7 @@ func (s *Service) updatePullReqOnBranchUpdate(ctx context.Context,
 
 		targetSHA := targetRef.SHA
 
-		mergeBaseInfo, err := s.git.MergeBase(ctx, git.MergeBaseParams{
+		mergeBaseInfo, err := s.git.MergeBase(repoCtx, git.MergeBaseParams{
 			ReadParams: git.ReadParams{RepoUID: targetRepo.GitUID},
 			Ref1:       event.Payload.NewSHA,
 			Ref2:       targetSHA.String(),

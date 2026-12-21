@@ -20,9 +20,9 @@ import (
 )
 
 // RepoContextEnricher attaches host-specific request state to a background git call.
-// Import and sync jobs run on the scheduler context, which does not carry the call
-// that enqueued them. Hosts that route git by the account on the request install an
-// enricher so those jobs still present the repository's account.
+// Import, sync, and pull request event handlers run without the request that caused
+// the git change. Hosts that route git by the account on the request install an
+// enricher so those calls still present the repository's account.
 type RepoContextEnricher func(ctx context.Context, repoPath string) context.Context
 
 // enrichRepoContext holds the installed enricher. The open-source default leaves the
@@ -33,7 +33,7 @@ func init() {
 	SetRepoContextEnricher(nil)
 }
 
-// SetRepoContextEnricher installs the enricher used by background import and sync jobs.
+// SetRepoContextEnricher installs the enricher used by background git work.
 // A nil enricher restores the default, which leaves the context unchanged.
 // The last call wins. Call it once at process start.
 func SetRepoContextEnricher(enrich RepoContextEnricher) {

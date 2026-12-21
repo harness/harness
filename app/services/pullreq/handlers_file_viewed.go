@@ -38,6 +38,7 @@ func (s *Service) handleFileViewedOnBranchUpdate(ctx context.Context,
 	if err != nil {
 		return fmt.Errorf("failed to get repo git info: %w", err)
 	}
+	ctx = withRepoContext(ctx, repoGit.Path)
 	reader := git.NewStreamReader(s.git.Diff(ctx, &git.DiffParams{
 		ReadParams: git.ReadParams{
 			RepoUID: repoGit.GitUID,

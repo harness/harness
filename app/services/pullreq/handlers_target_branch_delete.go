@@ -117,6 +117,7 @@ func (s *Service) updatePRToDefaultBranch(
 	deletedBranch string,
 	principalID int64,
 ) error {
+	ctx = withRepoContext(ctx, repo.Path)
 	readParams := git.CreateReadParams(repo)
 
 	// Get the default branch's latest commit
