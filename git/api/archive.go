@@ -237,9 +237,15 @@ func classifyNotTreeObject(ctx context.Context, repoPath string, treeish string,
 
 // resolveObjectType returns the type of the object a revision points to, peeling annotated tags.
 func resolveObjectType(ctx context.Context, repoPath string, rev string) (GitObjectType, error) {
+	// A "<rev>:<path>" expression already names the final object, and appending the peel suffix to it would
+	// make git read it as part of the path ("<rev>:<path>^{}"), so only plain revisions are peeled.
+	if !strings.Contains(rev, ":") {
+		rev += "^{}"
+	}
+
 	cmd := command.New("cat-file",
 		command.WithFlag("-t"),
-		command.WithArg(rev+"^{}"),
+		command.WithArg(rev),
 	)
 
 	output := &bytes.Buffer{}

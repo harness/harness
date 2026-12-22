@@ -91,6 +91,9 @@ func TestArchive_ClientErrors(t *testing.T) {
 		{name: "tag pointing to blob", treeish: "blobtag", check: errors.IsInvalidArgument},
 		{name: "missing object sha", treeish: strings.Repeat("0", 40), check: errors.IsNotFound},
 		{name: "path not in tree", treeish: "HEAD", paths: []string{"nope"}, check: errors.IsNotFound},
+		{name: "file as rev:path", treeish: "HEAD:a.txt", check: errors.IsInvalidArgument},
+		{name: "full ref file as rev:path", treeish: "refs/heads/main:a.txt", check: errors.IsInvalidArgument},
+		{name: "missing file as rev:path", treeish: "HEAD:nope.txt", check: errors.IsNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
