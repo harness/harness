@@ -65,6 +65,11 @@ type getContentRequest struct {
 	Path string `path:"path"`
 }
 
+type getSubmoduleRequest struct {
+	repoRequest
+	Path string `query:"path" required:"true" description:"path of the submodule"`
+}
+
 type pathsDetailsRequest struct {
 	repoRequest
 	repo.PathsDetailsInput
@@ -1012,6 +1017,19 @@ func repoOperations(reflector *openapi3.Reflector) {
 	_ = reflector.SetJSONResponse(&opGetContent, new(usererror.Error), http.StatusForbidden)
 	_ = reflector.SetJSONResponse(&opGetContent, new(usererror.Error), http.StatusNotFound)
 	_ = reflector.Spec.AddOperation(http.MethodGet, "/repos/{repo_ref}/content/{path}", opGetContent)
+
+	opGetSubmodule := openapi3.Operation{}
+	opGetSubmodule.WithTags("repository")
+	opGetSubmodule.WithMapOfAnything(map[string]any{"operationId": "getSubmodule"})
+	opGetSubmodule.WithParameters(queryParameterGitRef)
+	_ = reflector.SetRequest(&opGetSubmodule, new(getSubmoduleRequest), http.MethodGet)
+	_ = reflector.SetJSONResponse(&opGetSubmodule, new(types.SubmoduleInfo), http.StatusOK)
+	_ = reflector.SetJSONResponse(&opGetSubmodule, new(usererror.Error), http.StatusBadRequest)
+	_ = reflector.SetJSONResponse(&opGetSubmodule, new(usererror.Error), http.StatusInternalServerError)
+	_ = reflector.SetJSONResponse(&opGetSubmodule, new(usererror.Error), http.StatusUnauthorized)
+	_ = reflector.SetJSONResponse(&opGetSubmodule, new(usererror.Error), http.StatusForbidden)
+	_ = reflector.SetJSONResponse(&opGetSubmodule, new(usererror.Error), http.StatusNotFound)
+	_ = reflector.Spec.AddOperation(http.MethodGet, "/repos/{repo_ref}/submodule", opGetSubmodule)
 
 	opListPaths := openapi3.Operation{}
 	opListPaths.WithTags("repository")

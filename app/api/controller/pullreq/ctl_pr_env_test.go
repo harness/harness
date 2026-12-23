@@ -111,7 +111,7 @@ func ctlNewEnv(t *testing.T) *ctlEnv {
 	)
 
 	e := &ctlEnv{ctlBase: b, ctrl: ctrl, git: gitMock, prs: prStore}
-	e.space = b.createSpace(t, "root", 0)
+	e.space = b.createSpace(t, "root")
 	e.repo = b.createRepo(t, e.space, "repo1")
 	return e
 }

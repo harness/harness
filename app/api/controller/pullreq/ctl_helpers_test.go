@@ -154,24 +154,17 @@ func (b *ctlBase) session() *auth.Session {
 	return &auth.Session{Principal: *b.admin.ToPrincipal()}
 }
 
-// createSpace persists a space (and its path segment); parentID 0 creates a root space.
-func (b *ctlBase) createSpace(t *testing.T, identifier string, parentID int64) *types.Space {
+// createSpace persists a root space (and its path segment).
+func (b *ctlBase) createSpace(t *testing.T, identifier string) *types.Space {
 	t.Helper()
 	ctx := t.Context()
 
-	space := &types.Space{Identifier: identifier, ParentID: parentID, CreatedBy: b.admin.ID}
-	if parentID > 0 {
-		parent, err := b.spaces.Find(ctx, parentID)
-		require.NoError(t, err)
-		space.RootSpaceID, space.RootSpaceIdentifier = parent.RootSpaceID, parent.RootSpaceIdentifier
-	}
+	space := &types.Space{Identifier: identifier, CreatedBy: b.admin.ID}
 	require.NoError(t, b.spaces.Create(ctx, space))
-	if parentID == 0 {
-		space.RootSpaceID, space.RootSpaceIdentifier = space.ID, space.Identifier
-		require.NoError(t, b.spaces.UpdateRootSpace(ctx, []int64{space.ID}, space.ID, space.Identifier))
-	}
+	space.RootSpaceID, space.RootSpaceIdentifier = space.ID, space.Identifier
+	require.NoError(t, b.spaces.UpdateRootSpace(ctx, []int64{space.ID}, space.ID, space.Identifier))
 	require.NoError(t, b.spacePaths.InsertSegment(ctx, &types.SpacePathSegment{
-		Identifier: space.Identifier, SpaceID: space.ID, ParentID: parentID, IsPrimary: true, CreatedBy: b.admin.ID,
+		Identifier: space.Identifier, SpaceID: space.ID, IsPrimary: true, CreatedBy: b.admin.ID,
 	}))
 	return space
 }

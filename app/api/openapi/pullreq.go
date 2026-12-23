@@ -173,6 +173,13 @@ type getRawPRDiffRequest struct {
 	IgnoreWhitespace bool     `query:"ignore_whitespace" required:"false" default:"false"`
 }
 
+type getSubmoduleDiffRequest struct {
+	pullReqRequest
+	Path string `query:"path" required:"true" description:"path of the submodule"`
+	Base string `query:"base" required:"false" description:"base commit SHA, defaults to the merge base; requires head"`
+	Head string `query:"head" required:"false" description:"head commit SHA, defaults to the source SHA; requires base"`
+}
+
 type postRawPRDiffRequest struct {
 	pullReqRequest
 	gittypes.FileDiffRequests
@@ -1039,6 +1046,19 @@ func pullReqOperations(reflector *openapi3.Reflector) {
 	panicOnErr(reflector.SetJSONResponse(&opDiff, new(usererror.Error), http.StatusForbidden))
 	panicOnErr(reflector.SetJSONResponse(&opDiff, new(usererror.Error), http.StatusNotFound))
 	panicOnErr(reflector.Spec.AddOperation(http.MethodGet, "/repos/{repo_ref}/pullreq/{pullreq_number}/diff", opDiff))
+
+	opSubmoduleDiff := openapi3.Operation{}
+	opSubmoduleDiff.WithTags("pullreq")
+	opSubmoduleDiff.WithMapOfAnything(map[string]any{"operationId": "submoduleDiffPullReq"})
+	panicOnErr(reflector.SetRequest(&opSubmoduleDiff, new(getSubmoduleDiffRequest), http.MethodGet))
+	panicOnErr(reflector.SetJSONResponse(&opSubmoduleDiff, new(types.SubmoduleDiff), http.StatusOK))
+	panicOnErr(reflector.SetJSONResponse(&opSubmoduleDiff, new(usererror.Error), http.StatusBadRequest))
+	panicOnErr(reflector.SetJSONResponse(&opSubmoduleDiff, new(usererror.Error), http.StatusInternalServerError))
+	panicOnErr(reflector.SetJSONResponse(&opSubmoduleDiff, new(usererror.Error), http.StatusUnauthorized))
+	panicOnErr(reflector.SetJSONResponse(&opSubmoduleDiff, new(usererror.Error), http.StatusForbidden))
+	panicOnErr(reflector.SetJSONResponse(&opSubmoduleDiff, new(usererror.Error), http.StatusNotFound))
+	panicOnErr(reflector.Spec.AddOperation(http.MethodGet,
+		"/repos/{repo_ref}/pullreq/{pullreq_number}/submodule-diff", opSubmoduleDiff))
 
 	opPostDiff := openapi3.Operation{}
 	opPostDiff.WithTags("pullreq")

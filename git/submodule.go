@@ -17,6 +17,8 @@ package git
 import (
 	"context"
 	"fmt"
+
+	"github.com/harness/gitness/errors"
 )
 
 type GetSubmoduleParams struct {
@@ -44,6 +46,10 @@ func (s *Service) GetSubmodule(ctx context.Context, params *GetSubmoduleParams) 
 	gitSubmodule, err := s.git.GetSubmodule(ctx, repoPath, params.GitREF, params.Path)
 	if err != nil {
 		return nil, fmt.Errorf("GetSubmodule: failed to get submodule: %w", err)
+	}
+
+	if gitSubmodule == nil {
+		return nil, errors.NotFoundf("no submodule entry for path %q", params.Path)
 	}
 
 	return &GetSubmoduleOutput{

@@ -180,7 +180,7 @@ func TestService_Submodule(t *testing.T) {
 
 	got, err := s.GetSubmodule(t.Context(), &GetSubmoduleParams{ReadParams: read, GitREF: "main", Path: "vendor/lib"})
 	require.NoError(t, err)
-	require.Equal(t, Submodule{Name: "vendor/lib", URL: "https://example.com/lib.git"}, got.Submodule)
+	require.Equal(t, Submodule{Name: "lib", URL: "https://example.com/lib.git"}, got.Submodule)
 
 	_, err = s.GetSubmodule(t.Context(), &GetSubmoduleParams{ReadParams: read, GitREF: "missing", Path: "vendor/lib"})
 	require.Error(t, err)

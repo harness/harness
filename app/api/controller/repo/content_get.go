@@ -176,8 +176,13 @@ func (c *Controller) getSubmoduleContent(ctx context.Context,
 		GitREF:     gitRef,
 		Path:       repoPath,
 	})
+	if errors.IsNotFound(err) {
+		// The ref and the gitlink were already resolved by the caller, so NotFound here only means .gitmodules
+		// has no entry for the path (or there is no .gitmodules). Return the pointer without a URL, so clients
+		// can still show the submodule commit.
+		return &SubmoduleContent{CommitSHA: commitSHA}, nil
+	}
 	if err != nil {
-		// TODO: handle not found error
 		return nil, fmt.Errorf("failed to get submodule: %w", err)
 	}
 

@@ -57,6 +57,10 @@ func (ctlURLProvider) GenerateUIPRURL(_ context.Context, repoPath string, prID i
 	return "https://ui.example.com/" + repoPath + "/pulls/" + string(rune('0'+prID))
 }
 
+func (ctlURLProvider) GenerateUICompareURL(_ context.Context, repoPath, ref1, ref2 string) string {
+	return "https://ui.example.com/" + repoPath + "/pulls/compare/" + ref1 + "..." + ref2
+}
+
 type ctlEnv struct {
 	*ctlBase
 	ctrl  *prctrl.Controller

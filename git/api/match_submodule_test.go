@@ -65,8 +65,8 @@ func TestGetSubModules(t *testing.T) {
 	mods, err := GetSubModules(&BlobReader{Content: nopReadCloser{strings.NewReader(content)}})
 	require.NoError(t, err)
 	require.Equal(t, map[string]*Submodule{
-		"vendor/lib":   {Name: "vendor/lib", URL: "https://example.com/lib.git"},
-		"vendor/other": {Name: "vendor/other", URL: "https://example.com/other.git"},
+		"vendor/lib":   {Name: "lib", URL: "https://example.com/lib.git"},
+		"vendor/other": {Name: "other", URL: "https://example.com/other.git"},
 	}, mods)
 }
 
@@ -82,7 +82,7 @@ func TestGetSubmodule(t *testing.T) {
 
 	sm, err := g.GetSubmodule(t.Context(), repo, "main", "vendor/lib")
 	require.NoError(t, err)
-	require.Equal(t, &Submodule{Name: "vendor/lib", URL: "https://example.com/lib.git"}, sm)
+	require.Equal(t, &Submodule{Name: "lib", URL: "https://example.com/lib.git"}, sm)
 
 	sm, err = g.GetSubmodule(t.Context(), repo, "main", "vendor/unknown")
 	require.NoError(t, err)

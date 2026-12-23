@@ -19,6 +19,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/harness/gitness/errors"
 	"github.com/harness/gitness/git/enum"
 	"github.com/harness/gitness/git/sha"
 
@@ -138,4 +139,36 @@ func TestMscMergeParams_Validate(t *testing.T) {
 		WriteParams: WriteParams{RepoUID: "r", Actor: Identity{Name: "a", Email: "a@test.invalid"}},
 		BaseBranch:  "main",
 	}).Validate())
+}
+
+func TestService_GetSubmodule_NotFoundClasses(t *testing.T) {
+	f := mscNewOpsFixture(t)
+	ctx := t.Context()
+	params := &GetSubmoduleParams{ReadParams: f.mscRead(), GitREF: "main", Path: "vendor/lib"}
+
+	// No .gitmodules file at the ref.
+	_, err := f.svc.GetSubmodule(ctx, params)
+	require.Error(t, err)
+	require.True(t, errors.IsNotFound(err), "missing .gitmodules must be not found, got: %v", err)
+
+	// .gitmodules exists but has no entry for the path.
+	_, err = f.svc.CommitFiles(ctx, &CommitFilesParams{
+		WriteParams: f.mscWrite(),
+		Message:     "add gitmodules",
+		Branch:      "main",
+		Actions: []CommitFileAction{{
+			Action: CreateAction, Path: ".gitmodules",
+			Payload: []byte("[submodule \"other\"]\n\tpath = vendor/other\n\turl = https://example.com/o.git\n"),
+		}},
+	})
+	require.NoError(t, err)
+
+	_, err = f.svc.GetSubmodule(ctx, params)
+	require.Error(t, err)
+	require.True(t, errors.IsNotFound(err), "missing entry must be not found, got: %v", err)
+
+	params.Path = "vendor/other"
+	out, err := f.svc.GetSubmodule(ctx, params)
+	require.NoError(t, err)
+	require.Equal(t, "https://example.com/o.git", out.Submodule.URL)
 }
