@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/harness/gitness/app/api/controller/limiter"
+	"github.com/harness/gitness/errors"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -96,6 +97,19 @@ func TestTranslate_Timeouts(t *testing.T) {
 		err := fmt.Errorf("work: %w", context.DeadlineExceeded)
 
 		assert.Equal(t, http.StatusInternalServerError, Translate(ctx, err).Status)
+	})
+
+	t.Run("upstream deadline is gateway timeout", func(t *testing.T) {
+		err := fmt.Errorf("get branch: %w: %w", errors.ErrUpstreamTimeout, context.DeadlineExceeded)
+
+		assert.Equal(t, http.StatusGatewayTimeout, Translate(ctx, err).Status)
+	})
+
+	t.Run("upstream deadline wrapped by an application error is gateway timeout", func(t *testing.T) {
+		cause := fmt.Errorf("%w: %w", errors.ErrUpstreamTimeout, context.DeadlineExceeded)
+		err := errors.Internalf(cause, "failed to stream archive")
+
+		assert.Equal(t, http.StatusGatewayTimeout, Translate(ctx, err).Status)
 	})
 
 	t.Run("cancellation is still a closed request", func(t *testing.T) {

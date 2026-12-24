@@ -68,6 +68,12 @@ func Translate(ctx context.Context, err error) *Error {
 	case isTimeout(err):
 		return ErrServiceUnavailable
 
+	// an upstream call that didn't complete in time is a gateway timeout, not an internal fault.
+	// A bare context deadline is not matched, as it may come from local work (e.g. a database
+	// statement). Keep above the appError case, which would otherwise report it as a 500.
+	case errors.Is(err, errors.ErrUpstreamTimeout):
+		return ErrGatewayTimeout
+
 	// api auth errors
 	case errors.Is(err, apiauth.ErrForbidden):
 		return ErrForbidden

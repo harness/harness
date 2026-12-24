@@ -16,6 +16,12 @@ package errors
 
 import "errors"
 
+// ErrUpstreamTimeout marks an error caused by a call to another service not completing in time, be it
+// the service's own timeout or the caller's deadline. It is meant to be wrapped together with the
+// underlying context error, so that the API layer can tell it apart from a deadline hit by local work,
+// which is not a gateway problem.
+var ErrUpstreamTimeout = errors.New("upstream call timed out")
+
 func New(text string) error {
 	return errors.New(text)
 }

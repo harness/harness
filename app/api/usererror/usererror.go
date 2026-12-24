@@ -111,6 +111,13 @@ var (
 		"A required service did not respond in time, please retry the operation.",
 	)
 
+	// ErrGatewayTimeout is returned if a call to an upstream service ran out of time. It doesn't advise a retry,
+	// as a write that timed out may still have been applied.
+	ErrGatewayTimeout = New(
+		http.StatusGatewayTimeout,
+		"An upstream service did not respond in time.",
+	)
+
 	// ErrEmptyRepoNeedsBranch is returned if no branch found on the githook post receieve for empty repositories.
 	ErrEmptyRepoNeedsBranch = New(http.StatusBadRequest,
 		"Pushing to an empty repository requires at least one branch with commits.")
