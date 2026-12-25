@@ -405,7 +405,9 @@ func (s *Service) GetApplicableCodeOwners(
 	baseRef string,
 	headRef string,
 ) (*CodeOwners, error) {
-	owners, err := s.get(ctx, repo, targetBranch)
+	// Qualify the branch name, otherwise a tag with the same name would shadow the branch
+	// and the CODEOWNERS file would not be found (skipping code owner approval).
+	owners, err := s.get(ctx, repo, git.GetBranchRefPath(targetBranch))
 	if err != nil {
 		return nil, err
 	}
