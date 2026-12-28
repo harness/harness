@@ -229,6 +229,7 @@ func sv5RulesService(g *sv5Git, rev sv5Reviewers, chk sv5Checks, prov checkreq.P
 	return &Service{
 		git:               g,
 		reviewerStore:     rev,
+		suggestionStore:   fakeSuggestionStore{},
 		checkStore:        chk,
 		codeOwners:        codeowners.New(nil, g, codeowners.Config{FilePaths: []string{"CODEOWNERS"}}, nil, nil),
 		userGroupService:  sv5UserGroups{},

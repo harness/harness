@@ -109,9 +109,10 @@ func ProvideCodeOwnerReevaluator(
 	authorizer authz.Authorizer,
 	principalStore store.PrincipalStore,
 	enricher CodeOwnerContextEnricher,
+	protectionManager *protection.Manager,
 ) *CodeOwnerReevaluator {
 	return NewCodeOwnerReevaluator(
-		NewConfigCodeOwnerSettings(config),
+		NewConfigCodeOwnerSettings(config, protectionManager),
 		codeOwners,
 		nil,
 		nil,

@@ -24,6 +24,8 @@ import (
 	"github.com/harness/gitness/errors"
 	"github.com/harness/gitness/types"
 	"github.com/harness/gitness/types/enum"
+
+	"github.com/rs/zerolog/log"
 )
 
 type CheckRulesInput struct {
@@ -84,6 +86,8 @@ func (s *Service) checkRules(
 		return protection.MergeVerifyOutput{}, nil, fmt.Errorf("CODEOWNERS evaluation failed: %w", err)
 	}
 
+	notNeeded := s.codeOwnersNotNeededFor(ctx, protectionRules, in, codeOwnerWithApproval)
+
 	ruleOut, violations, err := protectionRules.MergeVerify(ctx, protection.MergeVerifyInput{
 		ResolveUserGroupIDs: s.userGroupService.ListUserIDsByGroupIDs,
 		MapUserGroupIDs:     s.userGroupService.MapGroupIDsToPrincipals,
@@ -98,10 +102,21 @@ func (s *Service) checkRules(
 		TargetIsAncestor:    in.IsAncestor,
 		CheckResults:        checkResults,
 		CodeOwners:          codeOwnerWithApproval,
+		CodeOwnersNotNeeded: notNeeded,
 		OmitMQViolations:    isMergeQueue,
 	})
 	if err != nil {
 		return protection.MergeVerifyOutput{}, nil, fmt.Errorf("failed to verify protection rules: %w", err)
+	}
+
+	for _, w := range ruleOut.WaivedCodeOwners {
+		log.Ctx(ctx).Info().
+			Int64("pullreq_id", in.PullReq.ID).
+			Str("source_sha", in.PullReq.SourceSHA).
+			Str("rule", w.RuleIdentifier).
+			Str("pattern", w.Pattern).
+			Strs("reasons", w.Reasons).
+			Msg("adaptive code owners rule didn't require the approval of owners judged not needed")
 	}
 
 	// Checks required by an external owner are verified separately from the
@@ -113,4 +128,58 @@ func (s *Service) checkRules(
 	violations = append(violations, checkreq.Violations(requirements.Unsatisfied(checkResults))...)
 
 	return ruleOut, violations, nil
+}
+
+// codeOwnersNotNeededFor loads the decisions of the CODEOWNERS agent. They only matter when the pull request has code
+// owner entries and the strictest matching rule is adaptive, so every other pull request skips the query.
+func (s *Service) codeOwnersNotNeededFor(
+	ctx context.Context,
+	protectionRules protection.BranchProtection,
+	in CheckRulesInput,
+	evaluation *codeowners.Evaluation,
+) map[int64]protection.CodeOwnerNotNeeded {
+	if evaluation == nil || len(evaluation.EvaluationEntries) == 0 {
+		return nil
+	}
+
+	mode, err := protectionRules.GetCodeOwnersMode(protection.CodeOwnersModeInput{
+		Repo:         in.TargetRepo,
+		TargetBranch: in.PullReq.TargetBranch,
+	})
+	if err != nil {
+		log.Ctx(ctx).Warn().Err(err).Int64("pullreq_id", in.PullReq.ID).
+			Msg("failed to resolve the code owners mode, treating every code owner as required")
+		return nil
+	}
+	if mode != enum.CodeOwnersModeAdaptive {
+		return nil
+	}
+
+	return s.codeOwnersNotNeeded(ctx, in.PullReq)
+}
+
+// codeOwnersNotNeeded returns the decisions of the CODEOWNERS agent that may be honored by adaptive rules.
+// Only a decision that was made for the latest commit, is not stale and wasn't dismissed counts.
+// If the decisions can't be loaded, none counts, so that adaptive never weakens a rule because of an error.
+func (s *Service) codeOwnersNotNeeded(
+	ctx context.Context,
+	pr *types.PullReq,
+) map[int64]protection.CodeOwnerNotNeeded {
+	suggestions, err := s.suggestionStore.ListBySource(ctx, pr.ID, enum.ReviewerSuggestionSourceCodeOwners)
+	if err != nil {
+		log.Ctx(ctx).Warn().Err(err).Int64("pullreq_id", pr.ID).
+			Msg("failed to load code owner decisions, treating every code owner as required")
+		return nil
+	}
+
+	out := make(map[int64]protection.CodeOwnerNotNeeded)
+	for _, sg := range suggestions {
+		if sg.Kind != enum.ReviewerSuggestionKindNotNeeded || sg.Stale || sg.Dismissed ||
+			sg.CommitSHA == "" || sg.CommitSHA != pr.SourceSHA {
+			continue
+		}
+		out[sg.PrincipalID] = protection.CodeOwnerNotNeeded{Reason: sg.Reason}
+	}
+
+	return out
 }

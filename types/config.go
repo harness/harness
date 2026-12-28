@@ -414,7 +414,8 @@ type Config struct {
 		CodeCommentsConcurrency int `envconfig:"GITNESS_PULLREQ_CODE_COMMENTS_CONCURRENCY" default:"3"`
 		// CodeOwnerReevalEnabled turns on the re-evaluation of code owner recommendations on every push.
 		CodeOwnerReevalEnabled bool `envconfig:"GITNESS_PULLREQ_CODE_OWNER_REEVAL_ENABLED" default:"false"`
-		// CodeOwnerReevalMode is "strict" (owners are required) or "adaptive" (owners go through the agent).
+		// CodeOwnerReevalMode is ignored. The code owners mode is a setting of the branch rules
+		// (pullreq.reviewers.code_owners_mode). The variable is kept so that existing deployments still start.
 		CodeOwnerReevalMode string `envconfig:"GITNESS_PULLREQ_CODE_OWNER_REEVAL_MODE" default:"strict"`
 	}
 

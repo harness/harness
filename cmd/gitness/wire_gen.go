@@ -416,9 +416,10 @@ func initSystem(ctx context.Context, config *types.Config) (*server.System, erro
 		return nil, err
 	}
 	pullReqReviewerStore := database.ProvidePullReqReviewerStore(db, principalInfoCache)
+	pullReqReviewerSuggestionStore := database.ProvidePullReqReviewerSuggestionStore(db)
 	autoMergeStore := database.ProvideAutoMergeStore(db)
 	checkreqProvider := checkreq.ProvideProvider()
-	mergeService := merge.ProvideService(gitInterface, transactor, reporter5, repoFinder, repoStore, pullReqStore, pullReqActivityStore, checkStore, pullReqReviewerStore, autoMergeStore, codeownersService, usergroupService, provider, streamer, instrumentService, checkreqProvider)
+	mergeService := merge.ProvideService(gitInterface, transactor, reporter5, repoFinder, repoStore, pullReqStore, pullReqActivityStore, checkStore, pullReqReviewerStore, pullReqReviewerSuggestionStore, autoMergeStore, codeownersService, usergroupService, provider, streamer, instrumentService, checkreqProvider)
 	mergequeueService, err := mergequeue.ProvideService(ctx, config, gitInterface, transactor, reporter3, reporter4, readerFactory, eventsReaderFactory, repoFinder, repoStore, pullReqStore, pullReqActivityStore, checkStore, mergeQueueStore, mergeQueueEntryStore, protectionManager, mergeService, provider, lockerLocker, jobScheduler, executor)
 	if err != nil {
 		return nil, err
@@ -546,7 +547,6 @@ func initSystem(ctx context.Context, config *types.Config) (*server.System, erro
 	pluginController := plugin.ProvideController(pluginStore)
 	codeCommentView := database.ProvideCodeCommentView(db)
 	pullReqReviewStore := database.ProvidePullReqReviewStore(db)
-	pullReqReviewerSuggestionStore := database.ProvidePullReqReviewerSuggestionStore(db)
 	pullReqWatcherStore := database.ProvidePullReqWatcherStore(db, principalInfoCache)
 	userGroupReviewerStore := database.ProvideUserGroupReviewerStore(db, principalInfoCache, userGroupStore)
 	pullReqFileViewStore := database.ProvidePullReqFileViewStore(db)
@@ -561,7 +561,7 @@ func initSystem(ctx context.Context, config *types.Config) (*server.System, erro
 		return nil, err
 	}
 	codeOwnerContextEnricher := pullreq.NewNoopCodeOwnerContextEnricher()
-	codeOwnerReevaluator := pullreq.ProvideCodeOwnerReevaluator(config, codeownersService, pullReqReviewerSuggestionStore, pullReqStore, pullReqActivityStore, principalInfoCache, authorizer, principalStore, codeOwnerContextEnricher)
+	codeOwnerReevaluator := pullreq.ProvideCodeOwnerReevaluator(config, codeownersService, pullReqReviewerSuggestionStore, pullReqStore, pullReqActivityStore, principalInfoCache, authorizer, principalStore, codeOwnerContextEnricher, protectionManager)
 	pullreqService, err := pullreq.ProvideService(ctx, config, readerFactory2, readerFactory3, reporter5, transactor, authorizer, gitInterface, repoFinder, repoStore, pullReqStore, pullReqActivityStore, autoMergeStore, principalStore, pullReqReviewerStore, pullReqReviewerSuggestionStore, userGroupReviewerStore, principalInfoCache, codeCommentView, migrator, pullReqFileViewStore, pubSub, provider, streamer, codeOwnerReevaluator)
 	if err != nil {
 		return nil, err

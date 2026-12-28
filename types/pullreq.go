@@ -365,6 +365,17 @@ type MergeVerifyOutput struct {
 	RequiresDifferentReviewerThanLastPush bool `json:"requires_different_reviewer_than_last_push,omitempty"`
 	RequiresBypassMessage                 bool `json:"requires_bypass_message,omitempty"`
 	RequiresMergeQueue                    bool `json:"requires_merge_queue,omitempty"`
+
+	WaivedCodeOwners []WaivedCodeOwner `json:"waived_code_owners,omitempty"`
+}
+
+// WaivedCodeOwner is a CODEOWNERS entry whose approval an adaptive rule didn't require, because every owner
+// of the entry was judged not needed by the CODEOWNERS agent.
+type WaivedCodeOwner struct {
+	// RuleIdentifier is the rule that waived the entry.
+	RuleIdentifier string   `json:"rule_identifier,omitempty"`
+	Pattern        string   `json:"pattern"`
+	Reasons        []string `json:"reasons,omitempty"`
 }
 
 type MergeViolations struct {

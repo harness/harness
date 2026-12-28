@@ -42,6 +42,7 @@ type (
 		MergeQueueBranchUpdateVerifier
 		MergeQueueSetupGetter
 		DeleteSourceBranchGetter
+		CodeOwnersModeGetter
 		CreatePullReqVerifier
 		UserIDGetter
 	}

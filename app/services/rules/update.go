@@ -135,9 +135,14 @@ func (s *Service) Update(ctx context.Context,
 		rule.RepoTarget = in.RepoTarget.JSON()
 	}
 	if in.Definition != nil {
+		definition := *in.Definition
+		if rule.Type == enum.RuleTypeBranch {
+			// Clients that predate the code owners mode must not reset it by writing a rule back.
+			definition = protection.PreserveCodeOwnersMode(oldRule.Definition, definition)
+		}
 		rule.Definition, err = s.protectionManager.SanitizeJSON(
 			rule.Type,
-			*in.Definition,
+			definition,
 			protection.SanitizeStrictForParent(parentType),
 		)
 		if errStatus := errors.AsError(err); errStatus != nil {

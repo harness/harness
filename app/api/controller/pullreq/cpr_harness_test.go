@@ -456,8 +456,8 @@ func (e *cprEnv) wireServices(urlProvider url.Provider) {
 
 	ctrl.mergeService = merge.NewService(
 		e.git, ctrl.tx, ctrl.eventReporter, ctrl.repoFinder, ctrl.repoStore, ctrl.pullreqStore,
-		ctrl.activityStore, ctrl.checkStore, ctrl.reviewerStore, ctrl.autoMergeStore, ctrl.codeOwners,
-		ctrl.userGroupService, urlProvider, e.streamer, instrument.Noop{}, e.checkReqs)
+		ctrl.activityStore, ctrl.checkStore, ctrl.reviewerStore, database.NewPullReqReviewerSuggestionStore(e.db),
+		ctrl.autoMergeStore, ctrl.codeOwners, ctrl.userGroupService, urlProvider, e.streamer, instrument.Noop{}, e.checkReqs)
 
 	jobStore := database.NewJobStore(e.db)
 	executor := job.NewExecutor(jobStore, bus)

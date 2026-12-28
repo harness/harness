@@ -62,6 +62,10 @@ func (sv5xFailingRule) GetDeleteSourceBranch(DeleteSourceBranchInput) (bool, err
 	return false, errSv5xBoom
 }
 
+func (sv5xFailingRule) GetCodeOwnersMode(CodeOwnersModeInput) (enum.CodeOwnersMode, error) {
+	return enum.CodeOwnersModeOff, errSv5xBoom
+}
+
 func (sv5xFailingRule) CreatePullReqVerify(
 	context.Context, CreatePullReqVerifyInput,
 ) (CreatePullReqVerifyOutput, []types.RuleViolations, error) {
@@ -104,6 +108,9 @@ func TestSv5xBranchRuleSetPropagatesRuleErrors(t *testing.T) {
 	require.ErrorIs(t, err, errSv5xBoom)
 
 	_, err = set.GetDeleteSourceBranch(DeleteSourceBranchInput{Repo: repo, TargetBranch: "main"})
+	require.ErrorIs(t, err, errSv5xBoom)
+
+	_, err = set.GetCodeOwnersMode(CodeOwnersModeInput{Repo: repo, TargetBranch: "main"})
 	require.ErrorIs(t, err, errSv5xBoom)
 
 	_, err = set.MergeQueueBranchUpdateVerify(MergeQueueBranchUpdateInput{Repo: repo, TargetBranch: "main"})
@@ -180,3 +187,38 @@ func (sv5xPlainRule) UserIDs() ([]int64, error)            { return nil, nil }
 func (sv5xPlainRule) UserGroupIDs() ([]int64, error)       { return nil, nil }
 func (sv5xPlainRule) Sanitize() error                      { return nil }
 func (sv5xPlainRule) SupportsParent(enum.RuleParent) error { return nil }
+
+// sv5xWaivingRule is a rule definition that waives a code owner entry on merge.
+type sv5xWaivingRule struct{ sv5xFailingRule }
+
+func (sv5xWaivingRule) MergeVerify(
+	context.Context, MergeVerifyInput,
+) (MergeVerifyOutput, []types.RuleViolations, error) {
+	return MergeVerifyOutput{
+		WaivedCodeOwners: []WaivedCodeOwner{{Pattern: "*.md"}},
+	}, nil, nil
+}
+
+func (sv5xFailingRule) HasCodeOwnersModeRule(CodeOwnersModeInput) (bool, error) {
+	return true, nil
+}
+
+func (sv5xWaivingRule) GetCodeOwnersMode(CodeOwnersModeInput) (enum.CodeOwnersMode, error) {
+	return enum.CodeOwnersModeAdaptive, nil
+}
+
+func TestBranchRuleSetMergeVerifyBackfillsWaivedCodeOwnerRule(t *testing.T) {
+	m := NewManager(nil)
+	require.NoError(t, m.Register(TypeBranch, func() Definition { return &sv5xWaivingRule{} }))
+	set := branchRuleSet{rules: sv5xRules(TypeBranch), manager: m}
+
+	out, _, err := set.MergeVerify(context.Background(), MergeVerifyInput{
+		TargetRepo: &types.RepositoryCore{ID: 1, Path: "space/repo", DefaultBranch: "main"},
+		PullReq:    &types.PullReq{TargetBranch: "main"},
+	})
+
+	require.NoError(t, err)
+	require.Len(t, out.WaivedCodeOwners, 1)
+	require.Equal(t, "failing", out.WaivedCodeOwners[0].RuleIdentifier)
+	require.Equal(t, "*.md", out.WaivedCodeOwners[0].Pattern)
+}

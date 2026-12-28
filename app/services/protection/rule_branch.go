@@ -160,6 +160,15 @@ func (v *Branch) GetDeleteSourceBranch(_ DeleteSourceBranchInput) (bool, error) 
 	return v.PullReq.Merge.DeleteBranch, nil
 }
 
+func (v *Branch) GetCodeOwnersMode(_ CodeOwnersModeInput) (enum.CodeOwnersMode, error) {
+	return v.PullReq.Reviewers.EffectiveCodeOwnersMode(), nil
+}
+
+// HasCodeOwnersModeRule reports true: a single rule is only asked about a branch it matches.
+func (v *Branch) HasCodeOwnersModeRule(_ CodeOwnersModeInput) (bool, error) {
+	return true, nil
+}
+
 func (v *Branch) UserIDs() ([]int64, error) {
 	uniqueUserMap := make(map[int64]struct{}, len(v.Bypass.UserIDs)+len(v.PullReq.Reviewers.DefaultReviewerIDs))
 	for _, id := range v.Bypass.UserIDs {

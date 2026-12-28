@@ -467,7 +467,7 @@ func sv5NewEnv(t *testing.T) *sv5Env {
 
 	mergeSvc := merge.NewService(
 		env.git, sv5Tx{}, prReporter, finder, sv5RepoStore{}, env.prs, env.activity, env.checks,
-		sv5ReviewerStore{}, sv5AutoMergeStore{},
+		sv5ReviewerStore{}, sv5SuggestionStore{}, sv5AutoMergeStore{},
 		codeowners.New(nil, env.git, codeowners.Config{FilePaths: []string{"CODEOWNERS"}}, nil, nil),
 		sv5UserGroups{}, sv5URLProvider{}, sv5SSE{}, sv5Instrument{}, nil,
 	)
@@ -1115,4 +1115,15 @@ func (s *sv5MergeCommitStore) FindByMergeCommit(_ context.Context, commit sha.SH
 		}
 	}
 	return nil, gitnessstore.ErrResourceNotFound
+}
+
+// sv5SuggestionStore has no reviewer suggestions, so no code owner is judged not needed.
+type sv5SuggestionStore struct {
+	store.PullReqReviewerSuggestionStore
+}
+
+func (sv5SuggestionStore) ListBySource(
+	context.Context, int64, enum.ReviewerSuggestionSource,
+) ([]*types.PullReqReviewerSuggestion, error) {
+	return nil, nil
 }

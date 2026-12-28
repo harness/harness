@@ -14930,6 +14930,12 @@ components:
       - running
       - success
       type: string
+    EnumCodeOwnersMode:
+      enum:
+      - adaptive
+      - off
+      - strict
+      type: string
     EnumConnectorAuthType:
       enum:
       - basic
@@ -16584,6 +16590,8 @@ components:
       type: object
     ProtectionDefReviewers:
       properties:
+        code_owners_mode:
+          $ref: '#/components/schemas/EnumCodeOwnersMode'
         default_reviewer_ids:
           items:
             type: integer
@@ -18176,6 +18184,10 @@ components:
           type: array
         sha:
           type: string
+        waived_code_owners:
+          items:
+            $ref: '#/components/schemas/TypesWaivedCodeOwner'
+          type: array
       type: object
     TypesMergeViolations:
       properties:
@@ -19206,6 +19218,17 @@ components:
           items: {}
           nullable: true
           type: array
+      type: object
+    TypesWaivedCodeOwner:
+      properties:
+        pattern:
+          type: string
+        reasons:
+          items:
+            type: string
+          type: array
+        rule_identifier:
+          type: string
       type: object
     TypesWebhookExecution:
       properties:

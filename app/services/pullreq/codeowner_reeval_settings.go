@@ -17,24 +17,34 @@ package pullreq
 import (
 	"context"
 	"errors"
-	"strings"
+	"fmt"
 
 	"github.com/harness/gitness/app/bootstrap"
+	"github.com/harness/gitness/app/services/protection"
 	"github.com/harness/gitness/types"
+	"github.com/harness/gitness/types/enum"
 )
 
-// configCodeOwnerSettings reads the settings from the server config. It stands in for the per repository
-// reviewer recommendations toggle and the code owners mode of the branch rule until those exist.
+// BranchRuleLoader loads the branch rules of a repository. It is satisfied by protection.Manager.
+type BranchRuleLoader interface {
+	ListRepoBranchRules(ctx context.Context, repoID int64) (protection.BranchProtection, error)
+}
+
+// configCodeOwnerSettings reads the reviewer recommendations toggle from the server config and the code owners
+// mode from the branch rules of the pull request. The mode of the rules is the setting: the strictest rule that matches
+// its target branch decides, so the pull request is handled adaptively only if no matching rule is strict.
 type configCodeOwnerSettings struct {
 	config  *types.Config
+	rules   BranchRuleLoader
 	actorID func() (int64, error)
 }
 
-// NewConfigCodeOwnerSettings returns the settings provider backed by the server config. The recommendations are
-// recorded as the system service principal.
-func NewConfigCodeOwnerSettings(config *types.Config) CodeOwnerSettingsProvider {
+// NewConfigCodeOwnerSettings returns the settings provider backed by the server config and the branch rules.
+// The recommendations are recorded as the system service principal.
+func NewConfigCodeOwnerSettings(config *types.Config, rules BranchRuleLoader) CodeOwnerSettingsProvider {
 	return &configCodeOwnerSettings{
 		config:  config,
+		rules:   rules,
 		actorID: systemServiceActorID,
 	}
 }
@@ -50,14 +60,23 @@ func systemServiceActorID() (int64, error) {
 }
 
 func (p *configCodeOwnerSettings) CodeOwnerSettings(
-	context.Context, *types.RepositoryCore, *types.PullReq,
+	ctx context.Context, repo *types.RepositoryCore, pr *types.PullReq,
 ) (CodeOwnerRecommendationSettings, error) {
 	if !p.config.PullReq.CodeOwnerReevalEnabled {
+		// Without recommendations there are no decisions, so adaptive rules behave like strict ones.
 		return CodeOwnerRecommendationSettings{Mode: CodeOwnerModeStrict}, nil
 	}
 
+	ruleMode, hasRule, err := p.ruleMode(ctx, repo, pr)
+	if err != nil {
+		return CodeOwnerRecommendationSettings{}, err
+	}
+	if hasRule && ruleMode == enum.CodeOwnersModeOff {
+		// A matching rule opted out of code owner handling. Without any matching rule the toggle decides alone.
+		return CodeOwnerRecommendationSettings{Mode: CodeOwnerModeStrict}, nil
+	}
 	mode := CodeOwnerModeStrict
-	if strings.EqualFold(strings.TrimSpace(p.config.PullReq.CodeOwnerReevalMode), string(CodeOwnerModeAdaptive)) {
+	if ruleMode == enum.CodeOwnersModeAdaptive {
 		mode = CodeOwnerModeAdaptive
 	}
 
@@ -67,4 +86,29 @@ func (p *configCodeOwnerSettings) CodeOwnerSettings(
 	}
 
 	return CodeOwnerRecommendationSettings{Enabled: true, Mode: mode, ActorID: actorID}, nil
+}
+
+// ruleMode returns the code owners mode of the rules matching the target branch of the pull request and whether
+// any rule matches at all.
+func (p *configCodeOwnerSettings) ruleMode(
+	ctx context.Context, repo *types.RepositoryCore, pr *types.PullReq,
+) (enum.CodeOwnersMode, bool, error) {
+	rules, err := p.rules.ListRepoBranchRules(ctx, repo.ID)
+	if err != nil {
+		return enum.CodeOwnersModeOff, false, fmt.Errorf("failed to list branch rules: %w", err)
+	}
+
+	in := protection.CodeOwnersModeInput{Repo: repo, TargetBranch: pr.TargetBranch}
+
+	hasRule, err := rules.HasCodeOwnersModeRule(in)
+	if err != nil {
+		return enum.CodeOwnersModeOff, false, fmt.Errorf("failed to check the branch rules for a match: %w", err)
+	}
+
+	mode, err := rules.GetCodeOwnersMode(in)
+	if err != nil {
+		return enum.CodeOwnersModeOff, false, fmt.Errorf("failed to get code owners mode of the branch rules: %w", err)
+	}
+
+	return mode, hasRule, nil
 }

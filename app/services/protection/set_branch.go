@@ -43,6 +43,9 @@ func (s branchRuleSet) MergeVerify(
 
 	out.AllowedMethods = slices.Clone(enum.MergeMethods)
 
+	modeIn := CodeOwnersModeInput{Repo: in.TargetRepo, TargetBranch: in.PullReq.TargetBranch}
+	effectiveMode := enum.CodeOwnersModeOff
+
 	err := s.forEachRuleMatchBranch(
 		in.TargetRepo.ID,
 		in.TargetRepo.Path,
@@ -53,6 +56,14 @@ func (s branchRuleSet) MergeVerify(
 
 			if err != nil {
 				return err
+			}
+
+			mode, err := p.GetCodeOwnersMode(modeIn)
+			if err != nil {
+				return err
+			}
+			if codeOwnersModeRank(mode) > codeOwnersModeRank(effectiveMode) {
+				effectiveMode = mode
 			}
 
 			// combine output across rules
@@ -71,11 +82,20 @@ func (s branchRuleSet) MergeVerify(
 			out.RequiresBypassMessage = out.RequiresBypassMessage || rOut.RequiresBypassMessage
 			out.DefaultReviewerApprovals = append(out.DefaultReviewerApprovals, rOut.DefaultReviewerApprovals...)
 			out.RequiresMergeQueue = out.RequiresMergeQueue || rOut.RequiresMergeQueue
+			for _, w := range rOut.WaivedCodeOwners {
+				w.RuleIdentifier = r.Identifier
+				out.WaivedCodeOwners = append(out.WaivedCodeOwners, w)
+			}
 
 			return nil
 		})
 	if err != nil {
 		return out, nil, fmt.Errorf("failed to process each rule in ruleSet: %w", err)
+	}
+
+	// A strict rule keeps requiring every owner, so nothing is waived for the pull request as a whole.
+	if effectiveMode == enum.CodeOwnersModeStrict {
+		out.WaivedCodeOwners = nil
 	}
 
 	return out, violations, nil
@@ -193,6 +213,70 @@ func (s branchRuleSet) GetDeleteSourceBranch(in DeleteSourceBranchInput) (bool, 
 	}
 
 	return out, nil
+}
+
+// codeOwnersModeRank orders the modes by how restrictive they are.
+func codeOwnersModeRank(mode enum.CodeOwnersMode) int {
+	switch mode {
+	case enum.CodeOwnersModeStrict:
+		return 2
+	case enum.CodeOwnersModeAdaptive:
+		return 1
+	case enum.CodeOwnersModeOff:
+		return 0
+	default:
+		return 0
+	}
+}
+
+// GetCodeOwnersMode returns the mode that decides whether the CODEOWNERS agent runs for a branch. Matching rules
+// combine to the most restrictive mode (off < adaptive < strict), so a strict rule is never relaxed by an adaptive
+// rule that overlaps it: with a strict rule present no decisions about the owners are produced and nothing is waived.
+func (s branchRuleSet) GetCodeOwnersMode(in CodeOwnersModeInput) (enum.CodeOwnersMode, error) {
+	out := enum.CodeOwnersModeOff
+
+	err := s.forEachRuleMatchBranch(
+		in.Repo.ID,
+		in.Repo.Path,
+		in.Repo.DefaultBranch,
+		in.TargetBranch,
+		func(_ *types.RuleInfoInternal, p BranchProtection) error {
+			mode, err := p.GetCodeOwnersMode(in)
+			if err != nil {
+				return err
+			}
+
+			if codeOwnersModeRank(mode) > codeOwnersModeRank(out) {
+				out = mode
+			}
+
+			return nil
+		})
+	if err != nil {
+		return enum.CodeOwnersModeOff, fmt.Errorf("failed to process each rule in ruleSet: %w", err)
+	}
+
+	return out, nil
+}
+
+// HasCodeOwnersModeRule reports whether at least one rule matches the branch.
+func (s branchRuleSet) HasCodeOwnersModeRule(in CodeOwnersModeInput) (bool, error) {
+	matched := false
+
+	err := s.forEachRuleMatchBranch(
+		in.Repo.ID,
+		in.Repo.Path,
+		in.Repo.DefaultBranch,
+		in.TargetBranch,
+		func(_ *types.RuleInfoInternal, _ BranchProtection) error {
+			matched = true
+			return nil
+		})
+	if err != nil {
+		return false, fmt.Errorf("failed to process each rule in ruleSet: %w", err)
+	}
+
+	return matched, nil
 }
 
 func (s branchRuleSet) MergeQueueBranchUpdateVerify(in MergeQueueBranchUpdateInput) ([]types.RuleViolations, error) {

@@ -43,6 +43,7 @@ type Service struct {
 	activityStore     store.PullReqActivityStore
 	checkStore        store.CheckStore
 	reviewerStore     store.PullReqReviewerStore
+	suggestionStore   store.PullReqReviewerSuggestionStore
 	autoMergeStore    store.AutoMergeStore
 	codeOwners        *codeowners.Service
 	userGroupService  usergroup.Service
@@ -62,6 +63,7 @@ func NewService(
 	activityStore store.PullReqActivityStore,
 	checkStore store.CheckStore,
 	reviewerStore store.PullReqReviewerStore,
+	suggestionStore store.PullReqReviewerSuggestionStore,
 	autoMergeStore store.AutoMergeStore,
 	codeOwners *codeowners.Service,
 	userGroupService usergroup.Service,
@@ -80,6 +82,7 @@ func NewService(
 		activityStore:     activityStore,
 		checkStore:        checkStore,
 		reviewerStore:     reviewerStore,
+		suggestionStore:   suggestionStore,
 		autoMergeStore:    autoMergeStore,
 		codeOwners:        codeOwners,
 		userGroupService:  userGroupService,

@@ -346,7 +346,8 @@ func sv5NewEnv(t *testing.T) *sv5Env {
 
 	mergeSvc := merge.NewService(
 		g, sv5Tx{}, reporter, finder, sv5RepoStore{}, env.prs, env.activity, sv5CheckStore{},
-		sv5ReviewerStore{}, env.autoM, codeowners.New(nil, g, codeowners.Config{FilePaths: []string{"CODEOWNERS"}}, nil, nil),
+		sv5ReviewerStore{}, sv5SuggestionStore{}, env.autoM,
+		codeowners.New(nil, g, codeowners.Config{FilePaths: []string{"CODEOWNERS"}}, nil, nil),
 		sv5UserGroups{}, sv5URLProvider{}, env.sse, sv5InstrumentSvc{}, nil,
 	)
 
@@ -574,4 +575,15 @@ func (sv5InstrumentSvc) Track(context.Context, instrument.Event) error { return 
 
 func sv5IsDiscard(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "discarding requested due to")
+}
+
+// sv5SuggestionStore has no reviewer suggestions, so no code owner is judged not needed.
+type sv5SuggestionStore struct {
+	store.PullReqReviewerSuggestionStore
+}
+
+func (sv5SuggestionStore) ListBySource(
+	context.Context, int64, enum.ReviewerSuggestionSource,
+) ([]*types.PullReqReviewerSuggestion, error) {
+	return nil, nil
 }

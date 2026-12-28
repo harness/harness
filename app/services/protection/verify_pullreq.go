@@ -49,8 +49,20 @@ type (
 		TargetIsAncestor    bool
 		CheckResults        []types.CheckResult
 		CodeOwners          *codeowners.Evaluation
+		// CodeOwnersNotNeeded are the code owners the CODEOWNERS agent judged not needed for the latest commit,
+		// by principal ID. Only decisions that are current and intact belong here. It is only used by rules
+		// with the adaptive code owners mode.
+		CodeOwnersNotNeeded map[int64]CodeOwnerNotNeeded
 		OmitMQViolations    bool // should be set to true only by the merge queue service
 	}
+
+	// CodeOwnerNotNeeded is the decision of the CODEOWNERS agent that a code owner doesn't have to review.
+	CodeOwnerNotNeeded struct {
+		Reason string
+	}
+
+	// WaivedCodeOwner is a CODEOWNERS entry whose approval an adaptive rule didn't require.
+	WaivedCodeOwner = types.WaivedCodeOwner
 
 	MergeVerifyOutput struct {
 		AllowedMethods []enum.MergeMethod
@@ -70,6 +82,9 @@ type (
 		RequiresDifferentReviewerThanLastPush bool
 		RequiresBypassMessage                 bool
 		RequiresMergeQueue                    bool
+
+		// WaivedCodeOwners are the entries adaptive rules didn't require an approval for.
+		WaivedCodeOwners []WaivedCodeOwner
 	}
 
 	RequiredChecksInput struct {
@@ -117,6 +132,22 @@ type (
 
 	DeleteSourceBranchGetter interface {
 		GetDeleteSourceBranch(in DeleteSourceBranchInput) (bool, error)
+	}
+
+	CodeOwnersModeInput struct {
+		Repo         *types.RepositoryCore
+		TargetBranch string
+	}
+
+	// CodeOwnersModeGetter reports how the rules that match a branch treat code owners.
+	CodeOwnersModeGetter interface {
+		// GetCodeOwnersMode returns the most restrictive mode (strict, then adaptive, then off) of the matching rules.
+		// Decisions about the owners are only produced when that mode is adaptive, so a strict rule is never relaxed.
+		GetCodeOwnersMode(in CodeOwnersModeInput) (enum.CodeOwnersMode, error)
+
+		// HasCodeOwnersModeRule reports whether any rule matches the branch. Without a matching rule the mode is off
+		// only by default, which is different from a rule that sets the mode to off.
+		HasCodeOwnersModeRule(in CodeOwnersModeInput) (bool, error)
 	}
 
 	CreatePullReqVerifier interface {
@@ -328,31 +359,7 @@ func (v *DefPullReq) MergeVerify(
 
 	if v.Approvals.RequireCodeOwners {
 		for _, entry := range in.CodeOwners.EvaluationEntries {
-			reviewDecision, approvers := getCodeOwnerApprovalStatus(entry)
-
-			if reviewDecision == enum.PullReqReviewDecisionPending {
-				violations.Addf(codePullReqApprovalReqCodeOwnersNoApproval,
-					"Code owners approval pending for %q", entry.Pattern)
-				continue
-			}
-
-			if reviewDecision == enum.PullReqReviewDecisionChangeReq {
-				violations.Addf(codePullReqApprovalReqCodeOwnersChangeRequested,
-					"Code owners requested changes for %q", entry.Pattern)
-				continue
-			}
-
-			// pull req approved. check other settings
-			if !v.Approvals.RequireLatestCommit {
-				continue
-			}
-			latestSHAApproved := slices.ContainsFunc(approvers, func(ev codeowners.UserEvaluation) bool {
-				return ev.ReviewSHA == in.PullReq.SourceSHA
-			})
-			if !latestSHAApproved {
-				violations.Addf(codePullReqApprovalReqCodeOwnersNoLatestApproval,
-					"Code owners approval pending on latest commit for %q", entry.Pattern)
-			}
+			v.verifyCodeOwnerEntry(in, entry, &violations, &out)
 		}
 	}
 
@@ -487,11 +494,104 @@ func (v *DefPullReq) CreatePullReqVerify(
 ) (CreatePullReqVerifyOutput, []types.RuleViolations, error) {
 	var out CreatePullReqVerifyOutput
 
-	out.RequestCodeOwners = v.Reviewers.RequestCodeOwners
+	out.RequestCodeOwners = v.Reviewers.EffectiveCodeOwnersMode() != enum.CodeOwnersModeOff
 	out.DefaultReviewerIDs = v.Reviewers.DefaultReviewerIDs
 	out.DefaultGroupReviewerIDs = v.Reviewers.DefaultUserGroupReviewerIDs
 
 	return out, nil, nil
+}
+
+// verifyCodeOwnerEntry checks the approval state of a single CODEOWNERS entry.
+func (v *DefPullReq) verifyCodeOwnerEntry(
+	in MergeVerifyInput,
+	entry codeowners.EvaluationEntry,
+	violations *types.RuleViolations,
+	out *MergeVerifyOutput,
+) {
+	reviewDecision, approvers := getCodeOwnerApprovalStatus(entry)
+
+	if reviewDecision == enum.PullReqReviewDecisionChangeReq {
+		violations.Addf(codePullReqApprovalReqCodeOwnersChangeRequested,
+			"Code owners requested changes for %q", entry.Pattern)
+		return
+	}
+
+	if reviewDecision != enum.PullReqReviewDecisionPending && !v.Approvals.RequireLatestCommit {
+		return
+	}
+
+	// pull req approved. check other settings
+	latestSHAApproved := reviewDecision != enum.PullReqReviewDecisionPending &&
+		slices.ContainsFunc(approvers, func(ev codeowners.UserEvaluation) bool {
+			return ev.ReviewSHA == in.PullReq.SourceSHA
+		})
+	if latestSHAApproved {
+		return
+	}
+
+	// The entry still waits for an approval. An adaptive rule doesn't wait for owners that aren't needed.
+	if waived, ok := v.waiveCodeOwnerEntry(in, entry); ok {
+		out.WaivedCodeOwners = append(out.WaivedCodeOwners, waived)
+		return
+	}
+
+	if reviewDecision == enum.PullReqReviewDecisionPending {
+		violations.Addf(codePullReqApprovalReqCodeOwnersNoApproval,
+			"Code owners approval pending for %q", entry.Pattern)
+		return
+	}
+	violations.Addf(codePullReqApprovalReqCodeOwnersNoLatestApproval,
+		"Code owners approval pending on latest commit for %q", entry.Pattern)
+}
+
+// waiveCodeOwnerEntry tells whether an adaptive rule doesn't require the approval of a CODEOWNERS entry.
+// An entry is only waived if every one of its owners was judged not needed and the evaluation is complete.
+// Anything else, a missing decision included, keeps the entry required, so that adaptive never weakens a rule.
+func (v *DefPullReq) waiveCodeOwnerEntry(
+	in MergeVerifyInput,
+	entry codeowners.EvaluationEntry,
+) (WaivedCodeOwner, bool) {
+	if v.Reviewers.EffectiveCodeOwnersMode() != enum.CodeOwnersModeAdaptive ||
+		in.CodeOwners == nil || in.CodeOwners.Incomplete || len(in.CodeOwnersNotNeeded) == 0 {
+		return WaivedCodeOwner{}, false
+	}
+
+	waived := WaivedCodeOwner{Pattern: entry.Pattern}
+	seen := make(map[int64]struct{})
+	check := func(principalID int64) bool {
+		decision, ok := in.CodeOwnersNotNeeded[principalID]
+		if !ok {
+			return false
+		}
+		if _, dup := seen[principalID]; !dup {
+			seen[principalID] = struct{}{}
+			waived.Reasons = append(waived.Reasons, decision.Reason)
+		}
+		return true
+	}
+
+	for _, ue := range entry.UserEvaluations {
+		if !check(ue.Owner.ID) {
+			return WaivedCodeOwner{}, false
+		}
+	}
+	for _, ge := range entry.UserGroupEvaluations {
+		// A group without members has nobody the agent could have judged.
+		if len(ge.Members) == 0 {
+			return WaivedCodeOwner{}, false
+		}
+		for _, m := range ge.Members {
+			if !check(m.ID) {
+				return WaivedCodeOwner{}, false
+			}
+		}
+	}
+
+	if len(seen) == 0 {
+		return WaivedCodeOwner{}, false
+	}
+
+	return waived, true
 }
 
 type DefApprovals struct {
@@ -615,12 +715,46 @@ func (v *DefMerge) Sanitize() error {
 }
 
 type DefReviewers struct {
-	RequestCodeOwners           bool    `json:"request_code_owners,omitempty"`
-	DefaultReviewerIDs          []int64 `json:"default_reviewer_ids,omitempty"`
-	DefaultUserGroupReviewerIDs []int64 `json:"default_user_group_reviewer_ids,omitempty"`
+	// RequestCodeOwners is the legacy switch of the code owners mode. It is kept for API compatibility: it is
+	// derived from CodeOwnersMode (true unless the mode is off) and used to derive the mode when that is absent.
+	RequestCodeOwners bool `json:"request_code_owners,omitempty"`
+	// CodeOwnersMode is how code owners are requested as reviewers. When it is empty, it is derived from
+	// RequestCodeOwners.
+	CodeOwnersMode              enum.CodeOwnersMode `json:"code_owners_mode,omitempty"`
+	DefaultReviewerIDs          []int64             `json:"default_reviewer_ids,omitempty"`
+	DefaultUserGroupReviewerIDs []int64             `json:"default_user_group_reviewer_ids,omitempty"`
+}
+
+// EffectiveCodeOwnersMode returns the code owners mode of the rule. Rules that were stored before the mode
+// existed only have the legacy request_code_owners switch: true is strict and false is off.
+func (v *DefReviewers) EffectiveCodeOwnersMode() enum.CodeOwnersMode {
+	if v.CodeOwnersMode != "" {
+		return v.CodeOwnersMode
+	}
+	if v.RequestCodeOwners {
+		return enum.CodeOwnersModeStrict
+	}
+	return enum.CodeOwnersModeOff
 }
 
 func (v *DefReviewers) Sanitize() error {
+	if v.CodeOwnersMode != "" {
+		mode, ok := v.CodeOwnersMode.Sanitize()
+		if !ok {
+			return errors.InvalidArgumentf("Invalid code owners mode %q: must be one of off, adaptive or strict.",
+				v.CodeOwnersMode)
+		}
+		v.CodeOwnersMode = mode
+		// A legacy flag that asks for code owners can't go together with a mode that doesn't.
+		// A false flag can't be told from an absent one, so it never conflicts.
+		if v.RequestCodeOwners && mode == enum.CodeOwnersModeOff {
+			return errors.InvalidArgument("Code owners mode off conflicts with request_code_owners set to true.")
+		}
+	}
+
+	v.CodeOwnersMode = v.EffectiveCodeOwnersMode()
+	v.RequestCodeOwners = v.CodeOwnersMode != enum.CodeOwnersModeOff
+
 	if err := validateIDSlice(v.DefaultReviewerIDs); err != nil {
 		return fmt.Errorf("default reviewer IDs error: %w", err)
 	}

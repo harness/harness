@@ -26,6 +26,8 @@ export type EnumCheckPayloadKind = '' | 'markdown' | 'pipeline' | 'raw'
 
 export type EnumCheckStatus = 'error' | 'failure' | 'failure_ignored' | 'pending' | 'running' | 'success'
 
+export type EnumCodeOwnersMode = 'adaptive' | 'off' | 'strict'
+
 export type EnumConnectorAuthType = 'basic' | 'bearer'
 
 export type EnumConnectorStatus = 'failed' | 'success'
@@ -881,6 +883,7 @@ export interface ProtectionDefPush {
 }
 
 export interface ProtectionDefReviewers {
+  code_owners_mode?: EnumCodeOwnersMode
   default_reviewer_ids?: number[]
   default_user_group_reviewer_ids?: number[]
   request_code_owners?: boolean
@@ -1608,6 +1611,7 @@ export interface TypesMergeResponse {
   requires_no_change_requests?: boolean
   rule_violations?: TypesRuleViolations[]
   sha?: string
+  waived_code_owners?: TypesWaivedCodeOwner[]
 }
 
 export interface TypesMergeViolations {
@@ -2094,6 +2098,12 @@ export interface TypesViolation {
   code?: string
   message?: string
   params?: {}[] | null
+}
+
+export interface TypesWaivedCodeOwner {
+  pattern?: string
+  reasons?: string[]
+  rule_identifier?: string
 }
 
 export interface TypesWebhookExecution {
