@@ -126,6 +126,9 @@ func (p *ArchiveParams) Validate() error {
 	if p.Treeish == "" {
 		return errors.InvalidArgument("treeish field cannot be empty")
 	}
+	if strings.HasPrefix(p.Prefix, "-") {
+		return errors.InvalidArgument("prefix cannot start with '-'")
+	}
 	//nolint:revive
 	if err := p.Format.Validate(); err != nil {
 		return err
@@ -153,7 +156,8 @@ func (g *Git) Archive(ctx context.Context, repoPath string, params ArchiveParams
 		if !strings.HasSuffix(params.Prefix, "/") {
 			prefix += "/"
 		}
-		cmd.Add(command.WithFlag("--prefix", prefix))
+		// pass as a single argument so the value can never be parsed as a separate option.
+		cmd.Add(command.WithFlag("--prefix=" + prefix))
 	}
 
 	if params.File != "" {

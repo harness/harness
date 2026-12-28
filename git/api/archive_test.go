@@ -123,3 +123,17 @@ func TestArchive_MissingTreeObjectStaysInternal(t *testing.T) {
 	assert.False(t, errors.IsInvalidArgument(err), "corruption must not be reported as bad request: %v", err)
 	assert.False(t, errors.IsNotFound(err), "corruption must not be reported as not found: %v", err)
 }
+
+// TestArchive_PrefixOptionInjection asserts that option-shaped prefix values are rejected.
+func TestArchive_PrefixOptionInjection(t *testing.T) {
+	for _, prefix := range []string{"--remote=git://127.0.0.1:9418/x", "--exec=id", "--add-file=/etc/hostname", "-x"} {
+		params := ArchiveParams{Treeish: "main", Format: ArchiveFormatTar, Prefix: prefix}
+		if err := params.Validate(); err == nil {
+			t.Errorf("expected prefix %q to be rejected", prefix)
+		}
+	}
+	ok := ArchiveParams{Treeish: "main", Format: ArchiveFormatTar, Prefix: "my-repo"}
+	if err := ok.Validate(); err != nil {
+		t.Errorf("expected valid prefix, got: %v", err)
+	}
+}
