@@ -288,8 +288,11 @@ func TestGc5CommitTags(t *testing.T) {
 		require.Error(t, err)
 	}
 
-	// NOTE: creating a lightweight tag through the service fails today (see PR observations), so use git for it.
-	f.git(ctx, t, "tag", "light", "main")
+	light, err := f.svc.CreateCommitTag(ctx, &CreateCommitTagParams{WriteParams: f.write(), Name: "light", Target: "main"})
+	require.NoError(t, err)
+	require.False(t, light.IsAnnotated)
+	require.Equal(t, f.head(ctx, t), light.SHA)
+	require.Equal(t, f.head(ctx, t), light.Commit.SHA)
 
 	annotated, err := f.svc.CreateCommitTag(ctx, &CreateCommitTagParams{
 		WriteParams: f.write(), Name: "annotated", Target: "main", Message: "release one\n\ndetails",

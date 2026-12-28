@@ -296,7 +296,7 @@ func (s *Service) CreateCommitTag(ctx context.Context, params *CreateCommitTagPa
 			return fmt.Errorf("failed to create tag '%s': %w", tagName, err)
 		}
 
-		tag, err = s.git.GetAnnotatedTag(ctx, r.Directory(), tagName)
+		tag, err = s.getCreatedTag(ctx, r.Directory(), tagName, params.Message, targetCommit.SHA)
 		if err != nil {
 			return fmt.Errorf("failed to read annotated tag after creation: %w", err)
 		}
@@ -341,6 +341,19 @@ func (s *Service) CreateCommitTag(ctx context.Context, params *CreateCommitTagPa
 	commitTag.Commit = c
 
 	return &CreateCommitTagOutput{CommitTag: *commitTag}, nil
+}
+
+// getCreatedTag returns the tag that was just created. A lightweight tag (no message) has no tag object,
+// its ref points straight at the commit, so the commit SHA is used as the tag SHA.
+func (s *Service) getCreatedTag(
+	ctx context.Context,
+	repoPath, tagName, message string,
+	commitSHA sha.SHA,
+) (*api.Tag, error) {
+	if message == "" {
+		return &api.Tag{Name: tagName, Sha: commitSHA}, nil
+	}
+	return s.git.GetAnnotatedTag(ctx, repoPath, tagName)
 }
 
 func (s *Service) DeleteTag(ctx context.Context, params *DeleteTagParams) error {
