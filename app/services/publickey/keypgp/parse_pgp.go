@@ -118,7 +118,7 @@ func Parse(r io.Reader, principal *types.Principal) (KeyInfo, error) {
 			Email: primaryIdentity.UserId.Email,
 		}
 
-		foundPrincipal = foundPrincipal || strings.EqualFold(identity.Email, principal.Email)
+		foundPrincipal = foundPrincipal || types.EmailsEqual(identity.Email, principal.Email)
 
 		comment = primaryIdentity.UserId.Comment
 	}
@@ -130,7 +130,7 @@ func Parse(r io.Reader, principal *types.Principal) (KeyInfo, error) {
 			Email: ident.UserId.Email,
 		})
 
-		foundPrincipal = foundPrincipal || strings.EqualFold(ident.UserId.Email, principal.Email)
+		foundPrincipal = foundPrincipal || types.EmailsEqual(ident.UserId.Email, principal.Email)
 	}
 
 	// PGP keys can have multiple identities and one of those must match the current user's.

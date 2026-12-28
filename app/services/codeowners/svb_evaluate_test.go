@@ -172,6 +172,20 @@ func TestSvbFindReviewerInList(t *testing.T) {
 	require.Nil(t, findReviewerInList("a@b.c", "u", nil))
 }
 
+// A CODEOWNERS email must not match a reviewer whose email is a Unicode case-fold look-alike
+// (e.g. U+017F "ſ" folds to "s" under strings.EqualFold), in either direction.
+func TestSvbFindReviewerInList_UnicodeLookAlike(t *testing.T) {
+	reviewers := []*types.PullReqReviewer{
+		{Reviewer: types.PrincipalInfo{ID: 1, UID: "attacker", Email: "ſam@x.io"}},
+	}
+	require.Nil(t, findReviewerInList("sam@x.io", "", reviewers))
+
+	reviewers = []*types.PullReqReviewer{
+		{Reviewer: types.PrincipalInfo{ID: 1, UID: "attacker", Email: "kate@x.io"}},
+	}
+	require.Nil(t, findReviewerInList("Kate@x.io", "", reviewers))
+}
+
 func TestSvbGetApplicableCodeOwners(t *testing.T) {
 	ctx := context.Background()
 	content := "# comment\n" +

@@ -147,6 +147,15 @@ func TestGc5ProcessPreReceiveObjects(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Zero(t, out.FindCommitterMismatchOutput.Total)
+
+	// a pusher whose email is a Unicode case-fold look-alike of the committer's
+	// (U+017F "ſ" folds to "s" under strings.EqualFold) is a mismatch.
+	out, err = f.svc.ProcessPreReceiveObjects(ctx, ProcessPreReceiveObjectsParams{
+		ReadParams:                  read,
+		FindCommitterMismatchParams: &FindCommitterMismatchParams{PrincipalEmail: "ſomeone-else@example.com"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), out.FindCommitterMismatchOutput.Total)
 }
 
 func TestGc5ProcessPreReceiveObjectsNoCandidates(t *testing.T) {

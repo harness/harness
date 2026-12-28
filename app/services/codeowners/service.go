@@ -715,7 +715,7 @@ func (s *Service) validateOwner(
 
 func findReviewerInList(email string, uid string, reviewers []*types.PullReqReviewer) *types.PullReqReviewer {
 	for _, reviewer := range reviewers {
-		if uid == reviewer.Reviewer.UID || strings.EqualFold(email, reviewer.Reviewer.Email) {
+		if uid == reviewer.Reviewer.UID || types.EmailsEqual(email, reviewer.Reviewer.Email) {
 			return reviewer
 		}
 	}

@@ -25,6 +25,7 @@ import (
 	"github.com/harness/gitness/git/api"
 	"github.com/harness/gitness/git/parser"
 	"github.com/harness/gitness/git/sha"
+	"github.com/harness/gitness/types"
 )
 
 const (
@@ -285,7 +286,7 @@ func findCommitterMismatch(
 			}
 
 			committerEmail := line[strings.Index(line, "<")+1 : strings.Index(line, ">")]
-			if !strings.EqualFold(committerEmail, findCommitterEmailsMismatchParams.PrincipalEmail) {
+			if !types.EmailsEqual(committerEmail, findCommitterEmailsMismatchParams.PrincipalEmail) {
 				if total < maxCommitterMismatches {
 					sha, err := sha.New(commitSHA)
 					if err != nil {

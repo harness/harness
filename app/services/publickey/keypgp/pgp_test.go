@@ -114,6 +114,14 @@ func TestParse(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("unicode look-alike principal does not match", func(t *testing.T) {
+		// "ſ" (U+017F) folds to "s" under strings.EqualFold.
+		_, err := Parse(strings.NewReader(armoredPublic(t, newEntity(t, "sam@example.com"))),
+			&types.Principal{Email: "\u017Fam@example.com"})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "email")
+	})
+
 	t.Run("principal mismatch", func(t *testing.T) {
 		_, err := Parse(strings.NewReader(public), &types.Principal{Email: "other@example.com"})
 		require.Error(t, err)

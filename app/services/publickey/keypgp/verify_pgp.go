@@ -20,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/harness/gitness/app/services/keyfetcher"
@@ -246,7 +245,7 @@ func (v *Verify) Verify(
 
 	var signatureIdentity *openpgp.Identity
 	for _, identity := range signer.Identities {
-		if strings.EqualFold(committer.Identity.Email, identity.UserId.Email) {
+		if types.EmailsEqual(committer.Identity.Email, identity.UserId.Email) {
 			signatureIdentity = identity
 		}
 	}
