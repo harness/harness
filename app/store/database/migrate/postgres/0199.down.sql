@@ -1,0 +1,1 @@
+ALTER TABLE pullreqs DROP COLUMN pullreq_reviewers_auto_assign_pending;

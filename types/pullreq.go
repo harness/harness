@@ -39,6 +39,11 @@ type PullReq struct {
 	SubState enum.PullReqSubState `json:"substate"`
 	IsDraft  bool                 `json:"is_draft"`
 
+	// AutoAssignPending is true while the rule based reviewers (code owners and default
+	// reviewers) still have to be assigned. It is set when a pull request is created as a draft and
+	// cleared in the same transaction that assigns them, when the pull request first becomes ready.
+	AutoAssignPending bool `json:"-"`
+
 	CommentCount    int `json:"-"` // returned as "conversations" in the Stats
 	UnresolvedCount int `json:"-"` // returned as "unresolved_count" in the Stats
 

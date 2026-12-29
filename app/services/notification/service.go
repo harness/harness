@@ -164,6 +164,7 @@ func NewService(
 			_ = r.RegisterMerged(withEventKey(service.notifyPullReqStateMerged))
 			_ = r.RegisterClosed(withEventKey(service.notifyPullReqStateClosed))
 			_ = r.RegisterReopened(withEventKey(service.notifyPullReqStateReOpened))
+			_ = r.RegisterDraftChanged(withEventKey(service.notifyPullReqDraftChanged))
 			return nil
 		})
 	if err != nil {

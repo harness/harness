@@ -76,6 +76,8 @@ type pullReq struct {
 	SubState enum.PullReqSubState `db:"pullreq_substate"`
 	IsDraft  bool                 `db:"pullreq_is_draft"`
 
+	AutoAssignPending bool `db:"pullreq_reviewers_auto_assign_pending"`
+
 	CommentCount    int `db:"pullreq_comment_count"`
 	UnresolvedCount int `db:"pullreq_unresolved_count"`
 
@@ -128,6 +130,7 @@ const (
 		,pullreq_state
 		,pullreq_substate
 		,pullreq_is_draft
+		,pullreq_reviewers_auto_assign_pending
 		,pullreq_comment_count
 		,pullreq_unresolved_count
 		,pullreq_title
@@ -243,6 +246,7 @@ func (s *PullReqStore) Create(ctx context.Context, pr *types.PullReq) error {
 		,pullreq_state
 		,pullreq_substate
 		,pullreq_is_draft
+		,pullreq_reviewers_auto_assign_pending
 		,pullreq_comment_count
 		,pullreq_unresolved_count
 		,pullreq_title
@@ -283,6 +287,7 @@ func (s *PullReqStore) Create(ctx context.Context, pr *types.PullReq) error {
 		,:pullreq_state
 		,:pullreq_substate
 		,:pullreq_is_draft
+		,:pullreq_reviewers_auto_assign_pending
 		,:pullreq_comment_count
 		,:pullreq_unresolved_count
 		,:pullreq_title
@@ -340,6 +345,7 @@ func (s *PullReqStore) Update(ctx context.Context, pr *types.PullReq) error {
 		,pullreq_state = :pullreq_state
 		,pullreq_substate = :pullreq_substate
 		,pullreq_is_draft = :pullreq_is_draft
+		,pullreq_reviewers_auto_assign_pending = :pullreq_reviewers_auto_assign_pending
 		,pullreq_comment_count = :pullreq_comment_count
 		,pullreq_unresolved_count = :pullreq_unresolved_count
 		,pullreq_title = :pullreq_title
@@ -665,7 +671,7 @@ func (s *PullReqStore) ListRecentAuthorIDs(
 	repoID int64,
 	limit int,
 ) ([]int64, error) {
-	normalizedLimit := int(database.Limit(limit))
+	normalizedLimit := int(database.Limit(limit)) //nolint:gosec
 	if normalizedLimit <= 0 || normalizedLimit > maxRecentAuthorScanSize {
 		normalizedLimit = maxRecentAuthorScanSize
 	}
@@ -1036,6 +1042,7 @@ func mapPullReq(pr *pullReq) *types.PullReq {
 		State:                   pr.State,
 		SubState:                pr.SubState,
 		IsDraft:                 pr.IsDraft,
+		AutoAssignPending:       pr.AutoAssignPending,
 		CommentCount:            pr.CommentCount,
 		UnresolvedCount:         pr.UnresolvedCount,
 		Title:                   pr.Title,
@@ -1091,6 +1098,7 @@ func mapInternalPullReq(pr *types.PullReq) *pullReq {
 		State:                   pr.State,
 		SubState:                pr.SubState,
 		IsDraft:                 pr.IsDraft,
+		AutoAssignPending:       pr.AutoAssignPending,
 		CommentCount:            pr.CommentCount,
 		UnresolvedCount:         pr.UnresolvedCount,
 		Title:                   pr.Title,

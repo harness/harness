@@ -99,7 +99,15 @@ func (s *Service) notifyPullReqStateReOpened(
 	ctx context.Context,
 	event *events.Event[*pullreqevents.ReopenedPayload],
 ) error {
-	payload, recipients, err := s.processPullReqStateChangedEvent(ctx, event.Payload.Base, PullReqStateReopened)
+	// Exclude rule based reviewers assigned during this reopen from the state-change email;
+	// they receive dedicated reviewer-added notifications instead.
+	payload, recipients, err := s.processPullReqStateChangedEventExcluding(
+		ctx,
+		event.Payload.Base,
+		PullReqStateReopened,
+		event.Payload.ReviewerIDs,
+		event.Payload.UserGroupReviewerIDs,
+	)
 	if err != nil {
 		return fmt.Errorf(
 			"failed to process %s event for pullReqID %d: %w",
@@ -121,6 +129,15 @@ func (s *Service) notifyPullReqStateReOpened(
 			err,
 		)
 	}
+
+	// A closed draft reopened as non-draft gets its rule based reviewers assigned on this event.
+	if len(event.Payload.ReviewerIDs) > 0 {
+		return s.notifyReviewersAddedBatch(
+			ctx, pullreqevents.ReopenedEvent, event.Payload.Base,
+			event.Payload.ReviewerIDs, event.Payload.ReviewerTypeByID,
+		)
+	}
+
 	return nil
 }
 
@@ -128,6 +145,16 @@ func (s *Service) processPullReqStateChangedEvent(
 	ctx context.Context,
 	baseEvent pullreqevents.Base,
 	state PullReqState,
+) (*PullReqStateChangedPayload, []*types.PrincipalInfo, error) {
+	return s.processPullReqStateChangedEventExcluding(ctx, baseEvent, state, nil, nil)
+}
+
+func (s *Service) processPullReqStateChangedEventExcluding(
+	ctx context.Context,
+	baseEvent pullreqevents.Base,
+	state PullReqState,
+	excludeReviewerIDs []int64,
+	excludeUserGroupIDs []int64,
 ) (*PullReqStateChangedPayload, []*types.PrincipalInfo, error) {
 	basePayload, err := s.getBasePayload(ctx, baseEvent)
 	if err != nil {
@@ -181,16 +208,31 @@ func (s *Service) processPullReqStateChangedEvent(
 		}
 	}
 
+	excludeReviewers := make(map[int64]struct{}, len(excludeReviewerIDs))
+	for _, id := range excludeReviewerIDs {
+		excludeReviewers[id] = struct{}{}
+	}
+	excludeUserGroups := make(map[int64]struct{}, len(excludeUserGroupIDs))
+	for _, id := range excludeUserGroupIDs {
+		excludeUserGroups[id] = struct{}{}
+	}
+
 	for i := range reviewers {
+		if _, excluded := excludeReviewers[reviewers[i].Reviewer.ID]; excluded {
+			continue
+		}
 		addRecipient(&reviewers[i].Reviewer)
 	}
 
-	if len(userGroupReviewers) > 0 {
-		groupIDs := make([]int64, len(userGroupReviewers))
-		for i, ugr := range userGroupReviewers {
-			groupIDs[i] = ugr.UserGroupID
+	groupIDs := make([]int64, 0, len(userGroupReviewers))
+	for _, ugr := range userGroupReviewers {
+		if _, excluded := excludeUserGroups[ugr.UserGroupID]; excluded {
+			continue
 		}
+		groupIDs = append(groupIDs, ugr.UserGroupID)
+	}
 
+	if len(groupIDs) > 0 {
 		memberIDs, err := s.userGroupService.ListUserIDsByGroupIDs(ctx, groupIDs)
 		if err != nil {
 			return nil, nil, fmt.Errorf(

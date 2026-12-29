@@ -22,6 +22,7 @@ import (
 	pullreqevents "github.com/harness/gitness/app/events/pullreq"
 	"github.com/harness/gitness/events"
 	"github.com/harness/gitness/types"
+	"github.com/harness/gitness/types/enum"
 
 	"golang.org/x/exp/maps"
 )
@@ -30,12 +31,30 @@ func (s *Service) notifyPullReqCreated(
 	ctx context.Context,
 	event *events.Event[*pullreqevents.CreatedPayload],
 ) error {
-	base, err := s.getBasePayload(ctx, event.Payload.Base)
+	return s.notifyReviewersAddedBatch(
+		ctx, pullreqevents.CreatedEvent, event.Payload.Base,
+		event.Payload.ReviewerIDs, event.Payload.ReviewerTypeByID,
+	)
+}
+
+// notifyReviewersAddedBatch sends the reviewer notifications of a batch assignment: one batched
+// email to the author listing all reviewers, and one individual email per reviewer with the
+// reason they were added. The author is never a recipient reviewer, and the actor is skipped only
+// for the individual reviewer email (the author batch mirrors pull request creation). It is used
+// on pull request creation, on "ready for review", and when a closed draft is reopened as non-draft.
+func (s *Service) notifyReviewersAddedBatch(
+	ctx context.Context,
+	eventType events.EventType,
+	baseEvent pullreqevents.Base,
+	reviewerIDs []int64,
+	reviewerTypeByID map[int64]enum.PullReqReviewerType,
+) error {
+	base, err := s.getBasePayload(ctx, baseEvent)
 	if err != nil {
 		return fmt.Errorf("failed to get base payload: %w", err)
 	}
 
-	reviewers, err := s.principalInfoCache.Map(ctx, event.Payload.ReviewerIDs)
+	reviewers, err := s.principalInfoCache.Map(ctx, reviewerIDs)
 	if err != nil {
 		return fmt.Errorf("failed to get principal infos from cache: %w", err)
 	}
@@ -64,18 +83,21 @@ func (s *Service) notifyPullReqCreated(
 	if err != nil {
 		return fmt.Errorf(
 			"failed to send batched email to author for event %s for pullReqID %d: %w",
-			pullreqevents.CreatedEvent,
-			event.Payload.PullReqID,
+			eventType,
+			baseEvent.PullReqID,
 			err,
 		)
 	}
 
 	// Send individual emails to each reviewer
 	for _, reviewer := range reviewers {
+		if reviewer.ID == baseEvent.PrincipalID {
+			continue // the actor is not mailed about their own action
+		}
 		payload := &ReviewerAddedPayload{
 			Base:     base,
 			Reviewer: reviewer,
-			Reason:   reviewerAddedReason(event.Payload.ReviewerTypeByID[reviewer.ID], false),
+			Reason:   reviewerAddedReason(reviewerTypeByID[reviewer.ID], false),
 		}
 		if err := s.notificationClient.SendReviewerAdded(
 			ctx,
@@ -84,8 +106,8 @@ func (s *Service) notifyPullReqCreated(
 		); err != nil {
 			return fmt.Errorf(
 				"failed to send email to reviewer for event %s for pullReqID %d: %w",
-				pullreqevents.CreatedEvent,
-				event.Payload.PullReqID,
+				eventType,
+				baseEvent.PullReqID,
 				err,
 			)
 		}

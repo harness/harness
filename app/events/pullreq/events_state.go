@@ -94,6 +94,11 @@ type ReopenedPayload struct {
 	SourceBranch string `json:"source_branch"`
 	SourceSHA    string `json:"source_sha"`
 	MergeBaseSHA string `json:"merge_base_sha"`
+	// ReviewerIDs and UserGroupReviewerIDs carry the rule based reviewers assigned on this reopen,
+	// when a closed draft is reopened as non-draft. Empty when nobody was assigned.
+	ReviewerIDs          []int64                            `json:"reviewer_ids,omitempty"`
+	UserGroupReviewerIDs []int64                            `json:"usergroup_reviewer_ids,omitempty"`
+	ReviewerTypeByID     map[int64]enum.PullReqReviewerType `json:"reviewer_type_by_id,omitempty"`
 }
 
 func (r *Reporter) Reopened(ctx context.Context, payload *ReopenedPayload) {
@@ -213,6 +218,10 @@ const DraftChangedEvent events.EventType = "draft-changed"
 type DraftChangedPayload struct {
 	Base
 	IsDraft bool `json:"is_draft"`
+	// ReviewerIDs carries the rule based reviewers assigned on this transition, when a draft
+	// becomes ready for review. Empty when nobody was assigned.
+	ReviewerIDs      []int64                            `json:"reviewer_ids,omitempty"`
+	ReviewerTypeByID map[int64]enum.PullReqReviewerType `json:"reviewer_type_by_id,omitempty"`
 }
 
 func (r *Reporter) DraftChanged(ctx context.Context, payload *DraftChangedPayload) {

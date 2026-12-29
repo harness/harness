@@ -35,6 +35,7 @@ import (
 
 	"github.com/gotidy/ptr"
 	"github.com/rs/zerolog/log"
+	"golang.org/x/exp/maps"
 )
 
 type StateInput struct {
@@ -60,7 +61,7 @@ func (in *StateInput) Check() error {
 
 // State updates the pull request's current state.
 //
-//nolint:gocognit,funlen
+//nolint:gocognit,funlen,nestif
 func (c *Controller) State(ctx context.Context,
 	session *auth.Session, repoRef string, pullreqNum int64, in *StateInput,
 ) (*types.PullReq, error) {
@@ -217,6 +218,56 @@ func (c *Controller) State(ctx context.Context,
 		return pr, nil
 	}
 
+	// The rule based reviewers of a pull request created as a draft are assigned once, when it
+	// first becomes open and non-draft: on "ready for review", or on reopening a closed draft as
+	// non-draft. They are resolved against the current rules and source SHA, before the transaction.
+	shouldAutoAssignReviewers := pr.AutoAssignPending &&
+		in.State == enum.PullReqStateOpen && !in.IsDraft
+
+	var (
+		autoReviewers     *autoAssignedReviewers
+		autoAssignAddedBy *types.PrincipalInfo
+	)
+	if shouldAutoAssignReviewers {
+		if session.Principal.ID == pr.CreatedBy {
+			autoAssignAddedBy = session.Principal.ToPrincipalInfo()
+		} else {
+			autoAssignAddedBy, err = c.principalInfoCache.Get(ctx, pr.CreatedBy)
+			if err != nil {
+				return nil, fmt.Errorf("failed to get pull request author: %w", err)
+			}
+		}
+
+		reviewersMergeBaseSHA := pr.MergeBaseSHA
+		reviewersSourceSHA := pr.SourceSHA
+		if stateChange == changeReopen {
+			reviewersMergeBaseSHA = mergeBaseSHA.String()
+			reviewersSourceSHA = sourceSHA.String()
+		}
+
+		autoReviewers, err = c.prepareAutoAssignedReviewers(
+			ctx, session, targetRepo, pr.TargetBranch, reviewersMergeBaseSHA, reviewersSourceSHA,
+			pr.CreatedBy, false,
+		)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	assignAutoReviewers := func(ctx context.Context) error {
+		if err := c.createUserReviewers(ctx, autoAssignAddedBy, autoReviewers.allUsers, targetRepo, pr); err != nil {
+			return fmt.Errorf("failed to create user reviewers: %w", err)
+		}
+		if err := c.createUserGroupReviewers(
+			ctx, autoAssignAddedBy, autoReviewers.allUserGroups, targetRepo, pr,
+		); err != nil {
+			return fmt.Errorf("failed to create user group reviewers: %w", err)
+		}
+		return nil
+	}
+
+	activitySeqBefore := pr.ActivitySeq
+
 	// Optimistic locking mechanism isn't used here, because re-trying the whole transaction would require
 	// rereading the pull request, and in case of fork PR fetching git objects again, and that could be
 	// very costly. It's safer to attempt only once and return 409 status code if pull request
@@ -224,6 +275,40 @@ func (c *Controller) State(ctx context.Context,
 	// typically isn't modified while its state is being changed.
 	err = c.tx.WithTx(ctx, func(ctx context.Context) error {
 		pr.ActivitySeq++ // because we need to add the activity entry
+
+		if shouldAutoAssignReviewers {
+			// Lock the pull request row so concurrent AddReviewer / UserGroupReviewerAdd calls
+			// (which lock it via CheckReviewerLimit) serialize with our list and insert.
+			if _, err := c.pullreqStore.FindWithLock(ctx, pr.ID); err != nil {
+				return fmt.Errorf("failed to lock pull request: %w", err)
+			}
+
+			existingReviewers, err := c.reviewerStore.List(ctx, pr.ID)
+			if err != nil {
+				return fmt.Errorf("failed to list reviewers: %w", err)
+			}
+			existingUserGroups, err := c.userGroupReviewerStore.List(ctx, pr.ID)
+			if err != nil {
+				return fmt.Errorf("failed to list user group reviewers: %w", err)
+			}
+
+			// Reviewers added or self-assigned while the pull request was a draft are kept as they are.
+			autoReviewers.filterExisting(existingReviewers, existingUserGroups)
+
+			remaining := types.MaxPullReqReviewers - len(existingReviewers) - len(existingUserGroups)
+			if dropped := autoReviewers.trimToLimit(remaining); dropped > 0 {
+				log.Ctx(ctx).Warn().
+					Int64("pullreq_id", pr.ID).
+					Int("dropped_reviewers", dropped).
+					Msg("skipped rule-based reviewers that would exceed pull request reviewer limit")
+			}
+
+			pr.ActivitySeq += autoReviewers.activityCount()
+
+			// Clearing the flag in the same transaction makes the assignment happen exactly once:
+			// a concurrent request loses the optimistic lock and rolls its reviewers back.
+			pr.AutoAssignPending = false
+		}
 
 		switch stateChange {
 		case changeClose:
@@ -280,6 +365,12 @@ func (c *Controller) State(ctx context.Context,
 				return fmt.Errorf("failed to update pull request: %w", err)
 			}
 
+			if shouldAutoAssignReviewers {
+				if err = assignAutoReviewers(ctx); err != nil {
+					return err
+				}
+			}
+
 			// Create the head pull request reference. The git operation should be the last in the transaction.
 			err = c.git.UpdateRef(ctx, git.UpdateRefParams{
 				WriteParams: targetWriteParams,
@@ -306,6 +397,12 @@ func (c *Controller) State(ctx context.Context,
 			err = c.pullreqStore.Update(ctx, pr)
 			if err != nil {
 				return fmt.Errorf("failed to update pull request: %w", err)
+			}
+
+			if shouldAutoAssignReviewers {
+				if err = assignAutoReviewers(ctx); err != nil {
+					return err
+				}
 			}
 		}
 
@@ -355,6 +452,9 @@ func (c *Controller) State(ctx context.Context,
 
 	principalID := session.Principal.ID
 
+	// The state change takes the first reserved slot, the reviewer activities the following ones.
+	pr.ActivitySeq = activitySeqBefore + 1
+
 	payload := &types.PullRequestActivityPayloadStateChange{
 		Old:      oldState,
 		New:      pr.State,
@@ -366,14 +466,24 @@ func (c *Controller) State(ctx context.Context,
 		log.Ctx(ctx).Err(errAct).Msgf("failed to write pull request activity after state change")
 	}
 
+	c.storeAutoAssignedReviewerActivities(ctxNoCancel, pr, pr.CreatedBy, autoReviewers)
+
 	switch stateChange {
 	case changeReopen:
-		c.eventReporter.Reopened(ctxNoCancel, &pullreqevents.ReopenedPayload{
+		reopenedPayload := &pullreqevents.ReopenedPayload{
 			Base:         eventBase(pr, &session.Principal),
 			SourceBranch: pr.SourceBranch,
 			SourceSHA:    sourceSHA.String(),
 			MergeBaseSHA: mergeBaseSHA.String(),
-		})
+		}
+		if shouldAutoAssignReviewers {
+			reopenedPayload.ReviewerIDs = maps.Keys(autoReviewers.allUsers)
+			reopenedPayload.UserGroupReviewerIDs = maps.Keys(autoReviewers.allUserGroups)
+			reopenedPayload.ReviewerTypeByID = buildReviewerTypeByID(
+				nil, autoReviewers.ownerUsers, autoReviewers.defaultUsers,
+			)
+		}
+		c.eventReporter.Reopened(ctxNoCancel, reopenedPayload)
 	case changeClose:
 		c.eventReporter.Closed(ctxNoCancel, &pullreqevents.ClosedPayload{
 			Base:         eventBase(pr, &session.Principal),
@@ -381,10 +491,21 @@ func (c *Controller) State(ctx context.Context,
 			SourceBranch: pr.SourceBranch,
 		})
 	case changeDraft:
-		c.eventReporter.DraftChanged(ctxNoCancel, &pullreqevents.DraftChangedPayload{
+		draftPayload := &pullreqevents.DraftChangedPayload{
 			Base:    eventBase(pr, &session.Principal),
 			IsDraft: pr.IsDraft,
-		})
+		}
+		if shouldAutoAssignReviewers {
+			draftPayload.ReviewerIDs = maps.Keys(autoReviewers.allUsers)
+			draftPayload.ReviewerTypeByID = buildReviewerTypeByID(
+				nil, autoReviewers.ownerUsers, autoReviewers.defaultUsers,
+			)
+		}
+		c.eventReporter.DraftChanged(ctxNoCancel, draftPayload)
+	}
+
+	if shouldAutoAssignReviewers {
+		c.notifyAutoAssignedUserGroupReviewers(ctxNoCancel, session, pr, autoReviewers)
 	}
 
 	c.sseStreamer.Publish(ctxNoCancel, targetRepo.ParentID, enum.SSETypePullReqUpdated, pr)

@@ -201,12 +201,14 @@ func TestReportPullReqCreated_EmitsEventAndPerSourceNotifications(t *testing.T) 
 		context.Background(), notifySession(), &types.PullReq{ID: 20, Number: 42},
 		"feature", "main", sha.None,
 		userReviewerMap, userGroupReviewerMap,
-		[]int64{2}, // requested direct reviewer
-		map[int64]*types.PrincipalInfo{3: {ID: 3}}, // code-owner direct reviewer
-		map[int64]*types.PrincipalInfo{},           // default direct reviewers (none)
-		[]int64{10},                                // requested group (present in userGroupReviewerMap)
-		map[int64]*types.UserGroup{11: notifyUserGroup(11, "carol")},
-		map[int64]*types.UserGroup{12: notifyUserGroup(12, "dave")},
+		[]int64{2},  // requested direct reviewer
+		[]int64{10}, // requested group (present in userGroupReviewerMap)
+		&autoAssignedReviewers{
+			ownerUsers:        map[int64]*types.PrincipalInfo{3: {ID: 3}},
+			ownerUserGroups:   map[int64]*types.UserGroup{11: notifyUserGroup(11, "carol")},
+			defaultUsers:      map[int64]*types.PrincipalInfo{},
+			defaultUserGroups: map[int64]*types.UserGroup{12: notifyUserGroup(12, "dave")},
+		},
 	)
 
 	// One principal lookup per non-empty group source (requested/owner/default).

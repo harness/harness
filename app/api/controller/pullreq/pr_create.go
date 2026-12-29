@@ -209,71 +209,21 @@ func (c *Controller) Create(
 		activitySeq++
 	}
 
-	// Rules based reviewers
+	// Rules based reviewers are assigned on creation of a non-draft pull request. For a draft they
+	// are assigned once, when the pull request first becomes ready for review.
 
-	out, err := c.createPullReqVerify(ctx, session, targetRepo, in)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get create pull request protection: %w", err)
-	}
-
-	ownerUserReviewerMap, ownerUserGroupReviewerMap, err := c.getCodeOwnerReviewers(
-		ctx,
-		out.RequestCodeOwners,
-		session.Principal.ID,
-		targetRepo, in.TargetBranch,
-		mergeBaseSHA.String(), sourceSHA.String(),
-	)
-	if err != nil {
-		// error on codeowners can happen due to multiple reasons like file not exist or incorrect file format
-		// logging the error is good enough
-		log.Ctx(ctx).Warn().Err(err).Msg("failed to prepare code owner reviewers")
-	}
-
-	if len(ownerUserReviewerMap) > 0 {
-		activitySeq++
-	}
-
-	if len(ownerUserGroupReviewerMap) > 0 {
-		activitySeq++
-	}
-
-	defaultUserReviewerMap, defaultUserGroupReviewerMap, err := c.getDefaultReviewers(
-		ctx, session.Principal.ID, out.DefaultReviewerIDs, out.DefaultGroupReviewerIDs,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to prepare default reviewers: %w", err)
-	}
-
-	if len(defaultUserReviewerMap) > 0 {
-		activitySeq++
-	}
-
-	if len(defaultUserGroupReviewerMap) > 0 {
-		activitySeq++
-	}
-
-	for _, reviewer := range ownerUserReviewerMap {
-		if _, ok := userReviewerMap[reviewer.ID]; !ok {
-			userReviewerMap[reviewer.ID] = reviewer
+	var autoReviewers *autoAssignedReviewers
+	if !in.IsDraft {
+		autoReviewers, err = c.prepareAutoAssignedReviewers(
+			ctx, session, targetRepo, in.TargetBranch, mergeBaseSHA.String(), sourceSHA.String(),
+			session.Principal.ID, in.BypassRules,
+		)
+		if err != nil {
+			return nil, err
 		}
-	}
 
-	for _, reviewer := range defaultUserReviewerMap {
-		if _, ok := userReviewerMap[reviewer.ID]; !ok {
-			userReviewerMap[reviewer.ID] = reviewer
-		}
-	}
-
-	for identifier, userGroup := range ownerUserGroupReviewerMap {
-		if _, ok := userGroupReviewerMap[identifier]; !ok {
-			userGroupReviewerMap[identifier] = userGroup
-		}
-	}
-
-	for _, reviewer := range defaultUserGroupReviewerMap {
-		if _, ok := userGroupReviewerMap[reviewer.ID]; !ok {
-			userGroupReviewerMap[reviewer.ID] = reviewer
-		}
+		autoReviewers.mergeInto(userReviewerMap, userGroupReviewerMap)
+		activitySeq += autoReviewers.activityCount()
 	}
 
 	if len(userReviewerMap)+len(userGroupReviewerMap) > types.MaxPullReqReviewers {
@@ -330,6 +280,7 @@ func (c *Controller) Create(
 			State:               enum.PullReqStateOpen,
 			SubState:            enum.PullReqSubStateNone,
 			IsDraft:             in.IsDraft,
+			AutoAssignPending:   in.IsDraft,
 			Title:               in.Title,
 			Description:         in.Description,
 			SourceRepoID:        &sourceRepo.ID,
@@ -371,11 +322,12 @@ func (c *Controller) Create(
 
 		// Create reviewers and assign labels
 
-		if err = c.createUserReviewers(ctx, session, userReviewerMap, targetRepo, pr); err != nil {
+		addedBy := session.Principal.ToPrincipalInfo()
+		if err = c.createUserReviewers(ctx, addedBy, userReviewerMap, targetRepo, pr); err != nil {
 			return fmt.Errorf("failed to create user reviewers: %w", err)
 		}
 
-		if err = c.createUserGroupReviewers(ctx, session, userGroupReviewerMap, targetRepo, pr); err != nil {
+		if err = c.createUserGroupReviewers(ctx, addedBy, userGroupReviewerMap, targetRepo, pr); err != nil {
 			return fmt.Errorf("failed to create user group reviewers: %w", err)
 		}
 
@@ -413,27 +365,14 @@ func (c *Controller) Create(
 		ctx, pr, session.Principal.ID, requestedUserGroupReviewerIDs, enum.PullReqReviewerTypeRequested,
 	)
 
-	c.storeCreateReviewerActivity(
-		ctx, pr, session.Principal.ID, maps.Keys(ownerUserReviewerMap), enum.PullReqReviewerTypeCodeOwners,
-	)
-	c.storeCreateUserGroupReviewerActivity(
-		ctx, pr, session.Principal.ID, maps.Keys(ownerUserGroupReviewerMap), enum.PullReqReviewerTypeCodeOwners,
-	)
-
-	c.storeCreateReviewerActivity(
-		ctx, pr, session.Principal.ID, maps.Keys(defaultUserReviewerMap), enum.PullReqReviewerTypeDefault,
-	)
-	c.storeCreateUserGroupReviewerActivity(
-		ctx, pr, session.Principal.ID, maps.Keys(defaultUserGroupReviewerMap), enum.PullReqReviewerTypeDefault,
-	)
+	c.storeAutoAssignedReviewerActivities(ctx, pr, session.Principal.ID, autoReviewers)
 
 	backfillWithLabelAssignInfo(pr, labelAssignOuts)
 	c.storeLabelAssignActivity(ctx, pr, session.Principal.ID, labelAssignOuts)
 
 	c.reportPullReqCreated(ctx, session, pr, in.SourceBranch, in.TargetBranch, sourceSHA,
 		userReviewerMap, userGroupReviewerMap,
-		requestedUserReviewerIDs, ownerUserReviewerMap, defaultUserReviewerMap,
-		requestedUserGroupReviewerIDs, ownerUserGroupReviewerMap, defaultUserGroupReviewerMap,
+		requestedUserReviewerIDs, requestedUserGroupReviewerIDs, autoReviewers,
 	)
 
 	c.sseStreamer.Publish(ctx, targetRepo.ParentID, enum.SSETypePullReqUpdated, pr)
@@ -473,15 +412,15 @@ func (c *Controller) reportPullReqCreated(
 	userReviewerMap map[int64]*types.PrincipalInfo,
 	userGroupReviewerMap map[int64]*types.UserGroup,
 	requestedUserReviewerIDs []int64,
-	ownerUserReviewerMap map[int64]*types.PrincipalInfo,
-	defaultUserReviewerMap map[int64]*types.PrincipalInfo,
 	requestedUserGroupReviewerIDs []int64,
-	ownerUserGroupReviewerMap map[int64]*types.UserGroup,
-	defaultUserGroupReviewerMap map[int64]*types.UserGroup,
+	autoReviewers *autoAssignedReviewers,
 ) {
-	reviewerTypeByID := buildReviewerTypeByID(
-		requestedUserReviewerIDs, ownerUserReviewerMap, defaultUserReviewerMap,
-	)
+	var ownerUsers, defaultUsers map[int64]*types.PrincipalInfo
+	if autoReviewers != nil {
+		ownerUsers = autoReviewers.ownerUsers
+		defaultUsers = autoReviewers.defaultUsers
+	}
+	reviewerTypeByID := buildReviewerTypeByID(requestedUserReviewerIDs, ownerUsers, defaultUsers)
 
 	c.eventReporter.Created(ctx, &pullreqevents.CreatedPayload{
 		Base:                 eventBase(pr, &session.Principal),
@@ -502,8 +441,7 @@ func (c *Controller) reportPullReqCreated(
 		}
 	}
 	c.notifyUserGroupReviewersAdded(ctx, session, pr, requestedUserGroupReviewerMap, enum.PullReqReviewerTypeRequested)
-	c.notifyUserGroupReviewersAdded(ctx, session, pr, ownerUserGroupReviewerMap, enum.PullReqReviewerTypeCodeOwners)
-	c.notifyUserGroupReviewersAdded(ctx, session, pr, defaultUserGroupReviewerMap, enum.PullReqReviewerTypeDefault)
+	c.notifyAutoAssignedUserGroupReviewers(ctx, session, pr, autoReviewers)
 }
 
 func buildReviewerTypeByID(
@@ -591,7 +529,8 @@ func (c *Controller) createPullReqVerify(
 	ctx context.Context,
 	session *auth.Session,
 	targetRepo *types.RepositoryCore,
-	in *CreateInput,
+	targetBranch string,
+	bypassRules bool,
 ) (*protection.CreatePullReqVerifyOutput, error) {
 	rules, isRepoOwner, err := c.fetchRules(ctx, session, targetRepo)
 	if err != nil {
@@ -601,10 +540,10 @@ func (c *Controller) createPullReqVerify(
 	out, _, err := rules.CreatePullReqVerify(ctx, protection.CreatePullReqVerifyInput{
 		ResolveUserGroupID: c.userGroupService.ListUserIDsByGroupIDs,
 		Actor:              &session.Principal,
-		AllowBypass:        in.BypassRules,
+		AllowBypass:        bypassRules,
 		IsRepoOwner:        isRepoOwner,
 		DefaultBranch:      targetRepo.DefaultBranch,
-		TargetBranch:       in.TargetBranch,
+		TargetBranch:       targetBranch,
 		RepoID:             targetRepo.ID,
 		RepoPath:           targetRepo.Path,
 	})
@@ -836,7 +775,7 @@ func (c *Controller) getDefaultReviewers(
 
 func (c *Controller) createUserReviewers(
 	ctx context.Context,
-	session *auth.Session,
+	addedBy *types.PrincipalInfo,
 	principalInfos map[int64]*types.PrincipalInfo,
 	repo *types.RepositoryCore,
 	pr *types.PullReq,
@@ -845,7 +784,6 @@ func (c *Controller) createUserReviewers(
 		return nil
 	}
 
-	addedBy := session.Principal.ToPrincipalInfo()
 	for _, principalInfo := range principalInfos {
 		reviewer := pullreqsvc.NewPullReqReviewer(
 			pr, repo,
@@ -863,7 +801,7 @@ func (c *Controller) createUserReviewers(
 
 func (c *Controller) createUserGroupReviewers(
 	ctx context.Context,
-	session *auth.Session,
+	addedBy *types.PrincipalInfo,
 	userGroups map[int64]*types.UserGroup,
 	repo *types.RepositoryCore,
 	pr *types.PullReq,
@@ -873,7 +811,6 @@ func (c *Controller) createUserGroupReviewers(
 	}
 
 	now := time.Now().UnixMilli()
-	addedBy := session.Principal.ToPrincipalInfo()
 
 	for _, userGroup := range userGroups {
 		reviewer := &types.UserGroupReviewer{

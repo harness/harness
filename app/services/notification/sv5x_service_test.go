@@ -79,7 +79,7 @@ func TestSv5xNewService(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, svc)
 	require.Equal(t, cfg, svc.config)
-	require.Equal(t, 9, consumer.registered, "created, reviewers, comments, branch, review and 3 state events")
+	require.Equal(t, 10, consumer.registered, "created, reviewers, comments, branch, review, 3 state and draft events")
 
 	_, err = NewService(
 		ctx, cfg, nil, sv5xFactory(t, nil, errSv5xBoom), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
