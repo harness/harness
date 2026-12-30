@@ -67,11 +67,14 @@ func HandleDownoad(controller *upload.Controller) http.HandlerFunc {
 			render.UserContentSecurityHeaders(w)
 			w.Header().Set("Content-Type", contentTypeForFile(filename))
 
+			// Deferred so the file is closed even if render.Reader aborts the response.
+			defer func() {
+				if err := file.Close(); err != nil {
+					log.Ctx(ctx).Error().Err(err).Msg("failed to close file after rendering")
+				}
+			}()
+
 			render.Reader(ctx, w, http.StatusOK, file)
-			err = file.Close()
-			if err != nil {
-				log.Ctx(ctx).Error().Err(err).Msg("failed to close file after rendering")
-			}
 			return
 		}
 		http.Redirect(

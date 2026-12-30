@@ -95,25 +95,32 @@ func (t externalTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 func HTTPRoute() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Deferred so the span is named even when a streaming handler aborts the response by
+			// panicking with http.ErrAbortHandler.
+			defer setSpanRoute(r)
+
 			next.ServeHTTP(w, r)
-
-			span := trace.SpanFromContext(r.Context())
-			if !span.IsRecording() {
-				return
-			}
-
-			rctx := chi.RouteContext(r.Context())
-			if rctx == nil {
-				return
-			}
-
-			pattern := rctx.RoutePattern()
-			if pattern == "" {
-				return
-			}
-
-			span.SetName(r.Method + " " + pattern)
-			span.SetAttributes(semconv.HTTPRoute(pattern))
 		})
 	}
+}
+
+// setSpanRoute names the request's span after the matched chi route pattern.
+func setSpanRoute(r *http.Request) {
+	span := trace.SpanFromContext(r.Context())
+	if !span.IsRecording() {
+		return
+	}
+
+	rctx := chi.RouteContext(r.Context())
+	if rctx == nil {
+		return
+	}
+
+	pattern := rctx.RoutePattern()
+	if pattern == "" {
+		return
+	}
+
+	span.SetName(r.Method + " " + pattern)
+	span.SetAttributes(semconv.HTTPRoute(pattern))
 }

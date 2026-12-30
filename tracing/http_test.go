@@ -53,6 +53,34 @@ func TestHTTPRoute(t *testing.T) {
 	assert.Contains(t, spans[0].Attributes(), semconv.HTTPRoute("/repos/{repo_ref}/commits"))
 }
 
+// TestHTTPRoute_AbortedResponse checks the span is still named when the handler aborts the response
+// with http.ErrAbortHandler.
+func TestHTTPRoute_AbortedResponse(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	tracer := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)).Tracer("test")
+
+	r := chi.NewRouter()
+	r.Use(HTTPRoute())
+	r.Get("/repos/{repo_ref}/archive", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("partial"))
+		panic(http.ErrAbortHandler)
+	})
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		ctx, span := tracer.Start(req.Context(), req.Method)
+		defer span.End()
+		r.ServeHTTP(w, req.WithContext(ctx))
+	})
+	req := httptest.NewRequest(http.MethodGet, "/repos/space%2Frepo/archive", http.NoBody)
+	require.PanicsWithValue(t, http.ErrAbortHandler, func() {
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+	})
+
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	assert.Equal(t, "GET /repos/{repo_ref}/archive", spans[0].Name())
+}
+
 func TestHTTPTransport(t *testing.T) {
 	resetGlobals(t)
 	recorder := tracetest.NewSpanRecorder()

@@ -85,3 +85,42 @@ func testRequest(t *testing.T, ts *httptest.Server, method, path string, body io
 
 	return string(respBody)
 }
+
+// TestMiddleware_AbortedResponseIsMetered checks that bandwidth is still sent when a streaming handler
+// aborts the response with http.ErrAbortHandler after writing part of the body.
+func TestMiddleware_AbortedResponseIsMetered(t *testing.T) {
+	var (
+		m       Metric
+		sent    bool
+		sendErr error
+	)
+	mock := &mockInterface{
+		SendFunc: func(ctx context.Context, payload Metric) error {
+			sent = true
+			sendErr = ctx.Err()
+			m = payload
+			return nil
+		},
+	}
+
+	r := chi.NewRouter()
+	r.Route(fmt.Sprintf("/testing/{%s}", request.PathParamRepoRef), func(r chi.Router) {
+		r.Use(Middleware(mock))
+		r.Get("/", func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(sampleText))
+			panic(http.ErrAbortHandler)
+		})
+	})
+
+	// The client went away, so the request context is canceled.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, "/testing/"+spaceRef, nil).WithContext(ctx)
+	require.PanicsWithValue(t, http.ErrAbortHandler, func() {
+		r.ServeHTTP(httptest.NewRecorder(), req)
+	})
+
+	require.True(t, sent, "usage metric not sent for an aborted response")
+	require.NoError(t, sendErr, "metric sent with a canceled context would be dropped")
+	require.Equal(t, int64(sampleLength), m.Out)
+}

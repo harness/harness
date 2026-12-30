@@ -64,9 +64,10 @@ func HandleDiff(repoCtrl *repo.Controller) http.HandlerFunc {
 			render.UserContentSecurityHeaders(w)
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 
+			sw := render.NewStreamWriter(w)
 			err := repoCtrl.RawDiff(
 				ctx,
-				w,
+				sw,
 				session,
 				repoRef,
 				path,
@@ -74,7 +75,8 @@ func HandleDiff(repoCtrl *repo.Controller) http.HandlerFunc {
 				files...,
 			)
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusOK)
+				// The raw diff intentionally reports errors with 200 (see commit 750857a1f).
+				render.StreamTextError(ctx, sw, err, http.StatusOK)
 			}
 			return
 		}
@@ -129,16 +131,17 @@ func HandleCommitDiff(repoCtrl *repo.Controller) http.HandlerFunc {
 		render.UserContentSecurityHeaders(w)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 
+		sw := render.NewStreamWriter(w)
 		err = repoCtrl.CommitDiff(
 			ctx,
 			session,
 			repoRef,
 			commitSHA,
 			ignoreWhitespace,
-			w,
+			sw,
 		)
 		if err != nil {
-			render.TranslatedUserError(ctx, w, err)
+			render.StreamError(ctx, sw, err)
 			return
 		}
 	}

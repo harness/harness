@@ -15,6 +15,7 @@
 package usage
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/harness/gitness/app/api/request"
@@ -43,22 +44,25 @@ func Middleware(intf Sender) func(http.Handler) http.Handler {
 			reader := newReader(r.Body)
 			r.Body = reader
 
+			// Deferred so the bandwidth is metered even when a streaming handler aborts the response
+			// by panicking with http.ErrAbortHandler (see render.AbortStream). The request context is
+			// often canceled by then (client disconnect), which would make Send drop the metric, so the
+			// metric is sent with a context that keeps the request's values but not its cancellation.
+			defer func(ctx context.Context) {
+				m := Metric{
+					SpaceRef: rootSpace,
+					Bandwidth: Bandwidth{
+						Out: writer.n,
+						In:  reader.n,
+					},
+				}
+
+				if err := intf.Send(ctx, m); err != nil {
+					log.Ctx(ctx).Warn().Err(err).Msg("unable to send usage metric")
+				}
+			}(context.WithoutCancel(r.Context()))
+
 			next.ServeHTTP(writer, r)
-
-			// send usage metrics
-			m := Metric{
-				SpaceRef: rootSpace,
-				Bandwidth: Bandwidth{
-					Out: writer.n,
-					In:  reader.n,
-				},
-			}
-
-			err = intf.Send(r.Context(), m)
-			if err != nil {
-				log.Ctx(r.Context()).Warn().Err(err).Msg("unable to send usage metric")
-				return
-			}
 		})
 	}
 }

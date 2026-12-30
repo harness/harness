@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"syscall"
 	"testing"
@@ -99,11 +100,32 @@ func TestReader_ClientGoneLogLevel(t *testing.T) {
 
 	tests := []struct {
 		name      string
-		err       error
+		w         http.ResponseWriter
+		src       io.Reader
 		wantLevel string
+		wantAbort bool
 	}{
-		{"client disconnect is debug", fmt.Errorf("read: %w", syscall.ECONNRESET), "debug"},
-		{"other failure stays an error", errors.New("storage unavailable"), "error"},
+		{
+			name:      "client disconnect is debug",
+			w:         failingWriter{ResponseRecorder: httptest.NewRecorder(), err: fmt.Errorf("write: %w", syscall.EPIPE)},
+			src:       bytes.NewBufferString("data"),
+			wantLevel: "debug",
+		},
+		{
+			// A reset reading the source is a storage failure, not the client going away.
+			name:      "source connection reset is an error and aborts",
+			w:         httptest.NewRecorder(),
+			src:       failingReader{err: fmt.Errorf("read: %w", syscall.ECONNRESET)},
+			wantLevel: "error",
+			wantAbort: true,
+		},
+		{
+			name:      "other failure is an error and aborts",
+			w:         httptest.NewRecorder(),
+			src:       failingReader{err: errors.New("storage unavailable")},
+			wantLevel: "error",
+			wantAbort: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -112,7 +134,15 @@ func TestReader_ClientGoneLogLevel(t *testing.T) {
 			var buf bytes.Buffer
 			ctx := zerolog.New(&buf).Level(zerolog.DebugLevel).WithContext(context.Background())
 
-			Reader(ctx, httptest.NewRecorder(), 200, failingReader{err: tt.err})
+			func() {
+				defer func() {
+					r := recover()
+					if aborted := errors.Is(asError(r), http.ErrAbortHandler); aborted != tt.wantAbort || (r != nil && !aborted) {
+						t.Fatalf("recovered %v, want abort=%v", r, tt.wantAbort)
+					}
+				}()
+				Reader(ctx, tt.w, 200, tt.src)
+			}()
 
 			if want := fmt.Sprintf(`"level":"%s"`, tt.wantLevel); !bytes.Contains(buf.Bytes(), []byte(want)) {
 				t.Fatalf("log = %s, want level %s", buf.String(), tt.wantLevel)

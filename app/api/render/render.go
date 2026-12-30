@@ -61,16 +61,15 @@ func JSON(w http.ResponseWriter, code int, v any) {
 // Reader reads the content from the provided reader and writes it as is to the response body.
 // NOTE: If no content-type header is added beforehand, the content-type will be deduced
 // automatically by `http.DetectContentType` (https://pkg.go.dev/net/http#DetectContentType).
+//
+// The status code is written before the body is copied, so a copy failure can't be reported to the
+// client as an error response. Unless the client went away, the response is aborted (see AbortStream)
+// so the client sees a failed transfer rather than a complete-looking, truncated body.
 func Reader(ctx context.Context, w http.ResponseWriter, code int, reader io.Reader) {
-	w.WriteHeader(code)
-	_, err := io.Copy(w, reader)
-	if err != nil {
-		if isClientGone(err) {
-			// the client disconnected mid-download (e.g. navigated away) - not a server fault.
-			log.Ctx(ctx).Debug().Err(err).Msg("client disconnected while rendering data from reader")
-			return
-		}
-		log.Ctx(ctx).Err(err).Msg("failed to render data from reader")
+	sw := NewStreamWriter(w)
+	sw.WriteHeader(code)
+	if _, err := io.Copy(sw, reader); err != nil {
+		AbortStream(ctx, sw, err)
 	}
 }
 

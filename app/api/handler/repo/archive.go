@@ -57,9 +57,10 @@ func HandleArchive(repoCtrl *repo.Controller) http.HandlerFunc {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s", filename))
 		w.Header().Set("Content-Type", contentType)
 
-		err = repoCtrl.Archive(ctx, session, repoRef, params, w)
+		sw := render.NewStreamWriter(w)
+		err = repoCtrl.Archive(ctx, session, repoRef, params, sw)
 		if err != nil {
-			render.TranslatedUserError(ctx, w, err)
+			render.StreamError(ctx, sw, err)
 			return
 		}
 	}

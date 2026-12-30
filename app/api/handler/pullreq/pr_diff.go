@@ -65,9 +65,11 @@ func HandleDiff(pullreqCtrl *pullreq.Controller) http.HandlerFunc {
 			render.UserContentSecurityHeaders(w)
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 
-			err := pullreqCtrl.RawDiff(ctx, w, session, repoRef, pullreqNumber, setSHAs, files...)
+			sw := render.NewStreamWriter(w)
+			err := pullreqCtrl.RawDiff(ctx, sw, session, repoRef, pullreqNumber, setSHAs, files...)
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusOK)
+				// The raw diff intentionally reports errors with 200, like the repo raw diff.
+				render.StreamTextError(ctx, sw, err, http.StatusOK)
 			}
 			return
 		}

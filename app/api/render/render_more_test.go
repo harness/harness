@@ -146,9 +146,11 @@ func TestReader(t *testing.T) {
 	require.Equal(t, http.StatusAccepted, rec.Code)
 	require.Equal(t, "raw body", rec.Body.String())
 
-	// A failing reader is logged, the status is still written.
+	// A failing reader aborts the response after the status has been written.
 	rec = httptest.NewRecorder()
-	Reader(context.Background(), rec, http.StatusOK, rndFailingReader{})
+	require.PanicsWithValue(t, http.ErrAbortHandler, func() {
+		Reader(context.Background(), rec, http.StatusOK, rndFailingReader{})
+	})
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Empty(t, rec.Body.String())
 }
