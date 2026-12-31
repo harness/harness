@@ -146,6 +146,8 @@ type Config struct {
 		Port  int    `envconfig:"GITNESS_HTTP_PORT" default:"3000"`
 		Host  string `envconfig:"GITNESS_HTTP_HOST"`
 		Proto string `envconfig:"GITNESS_HTTP_PROTO" default:"http"`
+		// IdleTimeout closes keep-alive connections that stay idle for this long. Zero disables it.
+		IdleTimeout time.Duration `envconfig:"GITNESS_HTTP_IDLE_TIMEOUT" default:"10m"`
 	}
 
 	// Acme defines Acme configuration parameters.

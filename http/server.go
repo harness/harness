@@ -43,6 +43,10 @@ type Config struct {
 	Key               string
 	AcmeHost          string
 	ReadHeaderTimeout time.Duration
+	// IdleTimeout closes keep-alive connections that wait this long for the next request.
+	// Zero keeps idle connections open indefinitely. Keep it longer than the idle timeout
+	// of any proxy in front of the server, otherwise the proxy can reuse a closed connection.
+	IdleTimeout time.Duration
 }
 
 // Server is a wrapper around http.Server that exposes different async ListenAndServe methods
@@ -50,6 +54,10 @@ type Config struct {
 type Server struct {
 	config  Config
 	handler http.Handler
+	// httpAddr and httpsAddr are the listen addresses of the redirect and the HTTPS server.
+	// They are only changed by tests, which can't bind the privileged ports.
+	httpAddr  string
+	httpsAddr string
 }
 
 // ShutdownFunction defines a function that is called to shutdown the server.
@@ -61,8 +69,10 @@ func NewServer(config Config, handler http.Handler) *Server {
 	}
 
 	return &Server{
-		config:  config,
-		handler: handler,
+		config:    config,
+		handler:   handler,
+		httpAddr:  ":http",
+		httpsAddr: ":https",
 	}
 }
 
@@ -76,13 +86,20 @@ func (s *Server) ListenAndServe() (*errgroup.Group, ShutdownFunction) {
 	return s.listenAndServe()
 }
 
+// newHTTPServer creates a http.Server that uses the timeouts of the config.
+// All servers of this package are created with it, so none of them can miss a timeout.
+func (s *Server) newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: s.config.ReadHeaderTimeout,
+		IdleTimeout:       s.config.IdleTimeout,
+	}
+}
+
 func (s *Server) listenAndServe() (*errgroup.Group, ShutdownFunction) {
 	var g errgroup.Group
-	s1 := &http.Server{
-		Addr:              fmt.Sprintf("%s:%d", s.config.Host, s.config.Port),
-		ReadHeaderTimeout: s.config.ReadHeaderTimeout,
-		Handler:           s.handler,
-	}
+	s1 := s.newHTTPServer(fmt.Sprintf("%s:%d", s.config.Host, s.config.Port), s.handler)
 	g.Go(func() error {
 		return s1.ListenAndServe()
 	})
@@ -94,13 +111,9 @@ func (s *Server) ListenAndServeMTLS() (*errgroup.Group, ShutdownFunction) {
 	return s.listenAndServeTLS(true)
 }
 
-func (s *Server) listenAndServeTLS(enableMtls bool) (*errgroup.Group, ShutdownFunction) {
-	var g errgroup.Group
-	s1 := &http.Server{
-		Addr:              ":http",
-		ReadHeaderTimeout: s.config.ReadHeaderTimeout,
-		Handler:           http.HandlerFunc(redirect),
-	}
+// newTLSServers creates the HTTP to HTTPS redirect server and the HTTPS server.
+func (s *Server) newTLSServers(enableMtls bool) (*http.Server, *http.Server) {
+	redirectServer := s.newHTTPServer(s.httpAddr, http.HandlerFunc(redirect))
 	var tlsConfig *tls.Config
 	if enableMtls {
 		caCert, err := os.ReadFile(s.config.Cert)
@@ -117,12 +130,15 @@ func (s *Server) listenAndServeTLS(enableMtls bool) (*errgroup.Group, ShutdownFu
 			MinVersion: tls.VersionTLS13,
 		}
 	}
-	s2 := &http.Server{
-		Addr:              ":https",
-		ReadHeaderTimeout: s.config.ReadHeaderTimeout,
-		Handler:           s.handler,
-		TLSConfig:         tlsConfig,
-	}
+	tlsServer := s.newHTTPServer(s.httpsAddr, s.handler)
+	tlsServer.TLSConfig = tlsConfig
+
+	return redirectServer, tlsServer
+}
+
+func (s *Server) listenAndServeTLS(enableMtls bool) (*errgroup.Group, ShutdownFunction) {
+	var g errgroup.Group
+	s1, s2 := s.newTLSServers(enableMtls)
 	g.Go(func() error {
 		return s1.ListenAndServe()
 	})
@@ -145,28 +161,27 @@ func (s *Server) listenAndServeTLS(enableMtls bool) (*errgroup.Group, ShutdownFu
 	}
 }
 
-func (s Server) listenAndServeAcme() (*errgroup.Group, ShutdownFunction) {
-	var g errgroup.Group
+// newAcmeServers creates the ACME challenge and redirect server and the HTTPS server.
+func (s *Server) newAcmeServers() (*http.Server, *http.Server) {
 	m := &autocert.Manager{
 		Cache:      autocert.DirCache(".cache"),
 		Prompt:     autocert.AcceptTOS,
 		HostPolicy: autocert.HostWhitelist(s.config.AcmeHost),
 	}
-	s1 := &http.Server{
-		Addr:              ":http",
-		ReadHeaderTimeout: s.config.ReadHeaderTimeout,
-		Handler:           m.HTTPHandler(nil),
+	challengeServer := s.newHTTPServer(s.httpAddr, m.HTTPHandler(nil))
+	tlsServer := s.newHTTPServer(s.httpsAddr, s.handler)
+	tlsServer.TLSConfig = &tls.Config{
+		MinVersion:     tls.VersionTLS12,
+		GetCertificate: m.GetCertificate,
+		NextProtos:     []string{"h2", "http/1.1"},
 	}
-	s2 := &http.Server{
-		Addr:              ":https",
-		Handler:           s.handler,
-		ReadHeaderTimeout: s.config.ReadHeaderTimeout,
-		TLSConfig: &tls.Config{
-			MinVersion:     tls.VersionTLS12,
-			GetCertificate: m.GetCertificate,
-			NextProtos:     []string{"h2", "http/1.1"},
-		},
-	}
+
+	return challengeServer, tlsServer
+}
+
+func (s Server) listenAndServeAcme() (*errgroup.Group, ShutdownFunction) {
+	var g errgroup.Group
+	s1, s2 := s.newAcmeServers()
 	g.Go(func() error {
 		return s1.ListenAndServe()
 	})

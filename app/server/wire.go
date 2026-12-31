@@ -38,10 +38,11 @@ func ProvideServer(config *types.Config, router *router.Router) *Server {
 	return &Server{
 		http.NewServer(
 			http.Config{
-				Host:     config.HTTP.Host,
-				Port:     config.HTTP.Port,
-				Acme:     config.Acme.Enabled,
-				AcmeHost: config.Acme.Host,
+				Host:        config.HTTP.Host,
+				Port:        config.HTTP.Port,
+				Acme:        config.Acme.Enabled,
+				AcmeHost:    config.Acme.Host,
+				IdleTimeout: config.HTTP.IdleTimeout,
 			},
 			handler,
 		),
