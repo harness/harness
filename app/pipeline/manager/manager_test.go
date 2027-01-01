@@ -187,14 +187,25 @@ func TestDecryptSecretValues(t *testing.T) {
 		}
 	})
 
-	t.Run("nil encrypter leaves secrets untouched", func(t *testing.T) {
+	t.Run("nil encrypter withholds secret values", func(t *testing.T) {
 		in := testSecrets()
 		m := &Manager{}
 
 		got := m.decryptSecretValues(context.Background(), in)
 
-		if len(got) != len(in) || got[0] != in[0] {
-			t.Errorf("expected secrets to be returned unchanged")
+		if len(got) != len(in) {
+			t.Fatalf("expected %d secrets, got %d", len(in), len(got))
+		}
+		for i, s := range got {
+			if s.Identifier != in[i].Identifier {
+				t.Errorf("secret %d: expected identifier %q, got %q", i, in[i].Identifier, s.Identifier)
+			}
+			if s.Data != "" {
+				t.Errorf("secret %q: expected value to be withheld, got %q", s.Identifier, s.Data)
+			}
+		}
+		if in[0].Data != "super-secret" {
+			t.Errorf("input secret was mutated: %q", in[0].Data)
 		}
 	})
 }

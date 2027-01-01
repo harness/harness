@@ -490,7 +490,8 @@ func withholdSecretValues(secrets []*types.Secret, allowed []bool) []*types.Secr
 // be decrypted are withheld (fail closed) so ciphertext is never handed to a pipeline.
 func (m *Manager) decryptSecretValues(ctx context.Context, secrets []*types.Secret) []*types.Secret {
 	if m.encrypter == nil {
-		return secrets
+		// Fail closed: without an encrypter the stored values cannot be decrypted.
+		return withholdSecretValues(secrets, nil)
 	}
 
 	out := make([]*types.Secret, len(secrets))

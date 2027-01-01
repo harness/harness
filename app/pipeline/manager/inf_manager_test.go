@@ -275,6 +275,20 @@ func TestInfManager_Details(t *testing.T) {
 		require.Equal(t, "token", details.Secrets[0].Identifier)
 		require.Empty(t, details.Secrets[0].Data)
 	})
+	t.Run("pull requests do not receive decrypted values of encrypted secrets", func(t *testing.T) {
+		h := infNewManagerHarness()
+		enc, err := encrypt.New("0123456789abcdef0123456789abcdef", false)
+		require.NoError(t, err)
+		h.mgr.encrypter = enc
+		ciphertext, err := enc.Encrypt("value")
+		require.NoError(t, err)
+		h.wireDetails(&types.Execution{ID: 2, RepoID: 3, PipelineID: 5, Event: enum.TriggerEventPullRequest})
+		h.secrets.secrets = []*types.Secret{{Identifier: "token", Data: string(ciphertext)}}
+		details, err := h.mgr.Details(ctx, 1)
+		require.NoError(t, err)
+		require.Equal(t, "token", details.Secrets[0].Identifier)
+		require.Empty(t, details.Secrets[0].Data)
+	})
 	t.Run("encrypted secret values are decrypted before release", func(t *testing.T) {
 		h := infNewManagerHarness()
 		enc, err := encrypt.New("0123456789abcdef0123456789abcdef", false)
