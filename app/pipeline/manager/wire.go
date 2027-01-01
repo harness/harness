@@ -24,6 +24,7 @@ import (
 	"github.com/harness/gitness/app/sse"
 	"github.com/harness/gitness/app/store"
 	"github.com/harness/gitness/app/url"
+	"github.com/harness/gitness/encrypt"
 	"github.com/harness/gitness/livelog"
 	"github.com/harness/gitness/types"
 
@@ -52,6 +53,7 @@ func ProvideExecutionManager(
 	repoStore store.RepoStore,
 	scheduler scheduler.Scheduler,
 	secretStore store.SecretStore,
+	encrypter encrypt.Encrypter,
 	stageStore store.StageStore,
 	stepStore store.StepStore,
 	userStore store.PrincipalStore,
@@ -60,7 +62,7 @@ func ProvideExecutionManager(
 	reporter *events.Reporter,
 ) ExecutionManager {
 	return New(config, executionStore, pipelineStore, urlProvider, sseStreamer, fileService, converterService,
-		logStore, logStream, checkStore, repoStore, scheduler, secretStore,
+		logStore, logStream, checkStore, repoStore, scheduler, secretStore, encrypter,
 		stageStore, stepStore, userStore, authorizer, publicAccess, *reporter)
 }
 

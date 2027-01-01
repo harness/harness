@@ -35,6 +35,7 @@ import (
 	"github.com/harness/gitness/app/sse"
 	"github.com/harness/gitness/app/store"
 	urlprovider "github.com/harness/gitness/app/url"
+	"github.com/harness/gitness/encrypt"
 	"github.com/harness/gitness/livelog"
 	gitness_store "github.com/harness/gitness/store"
 	"github.com/harness/gitness/types"
@@ -158,6 +159,8 @@ type Manager struct {
 	publicAccess publicaccess.Service
 	// authorizer is used to decide whether the actor of an execution may receive raw secret values.
 	authorizer authz.Authorizer
+	// encrypter decrypts secret values that are stored encrypted at rest.
+	encrypter encrypt.Encrypter
 	// events reporter
 	reporter events.Reporter
 }
@@ -176,6 +179,7 @@ func New(
 	repoStore store.RepoStore,
 	scheduler scheduler.Scheduler,
 	secretStore store.SecretStore,
+	encrypter encrypt.Encrypter,
 	stageStore store.StageStore,
 	stepStore store.StepStore,
 	userStore store.PrincipalStore,
@@ -201,6 +205,7 @@ func New(
 		Steps:            stepStore,
 		Users:            userStore,
 		authorizer:       authorizer,
+		encrypter:        encrypter,
 		publicAccess:     publicAccess,
 		reporter:         reporter,
 	}
@@ -347,6 +352,10 @@ func (m *Manager) Details(ctx context.Context, stageID int64) (*ExecutionContext
 	// expands secret expressions before the masking- and policy-aware compiler lookup runs.
 	secrets = m.secretsForExecution(ctx, repo, execution, secrets)
 
+	// Secret values are stored encrypted at rest when an encrypter key is configured, while the
+	// runner expands secret expressions from plaintext values.
+	secrets = m.decryptSecretValues(ctx, secrets)
+
 	// Fetch contents of YAML from the execution ref at the pipeline config path.
 	file, err := m.FileService.Get(noContext, repo, pipeline.ConfigPath, execution.After) //nolint:contextcheck
 	if err != nil {
@@ -472,6 +481,38 @@ func withholdSecretValues(secrets []*types.Secret, allowed []bool) []*types.Secr
 		}
 		out[i] = secret.CopyWithoutData()
 	}
+	return out
+}
+
+// decryptSecretValues returns a copy of the secrets in which the data of every secret with a
+// value is decrypted. Secret values are encrypted at rest when an encrypter key is configured,
+// while the runner expands secret expressions from plaintext values. Secrets whose value cannot
+// be decrypted are withheld (fail closed) so ciphertext is never handed to a pipeline.
+func (m *Manager) decryptSecretValues(ctx context.Context, secrets []*types.Secret) []*types.Secret {
+	if m.encrypter == nil {
+		return secrets
+	}
+
+	out := make([]*types.Secret, len(secrets))
+	for i, secret := range secrets {
+		if secret == nil || secret.Data == "" {
+			out[i] = secret
+			continue
+		}
+
+		plaintext, err := m.encrypter.Decrypt([]byte(secret.Data))
+		if err != nil {
+			log.Ctx(ctx).Warn().Err(err).Str("secret", secret.Identifier).
+				Msg("manager: withholding secret, cannot decrypt value")
+			out[i] = secret.CopyWithoutData()
+			continue
+		}
+
+		decrypted := *secret
+		decrypted.Data = plaintext
+		out[i] = &decrypted
+	}
+
 	return out
 }
 
