@@ -22,6 +22,7 @@ import (
 
 	"github.com/harness/gitness/app/auth"
 	"github.com/harness/gitness/app/store"
+	"github.com/harness/gitness/encrypt"
 	gitness_store "github.com/harness/gitness/store"
 	"github.com/harness/gitness/types"
 	"github.com/harness/gitness/types/enum"
@@ -137,6 +138,76 @@ func testManager(t *testing.T, authorizer *fakeAuthorizer) *Manager {
 
 func testRepo() *types.Repository {
 	return &types.Repository{ID: 5, ParentID: 10, Path: testRepoPath, Identifier: "repo1"}
+}
+
+func TestDecryptSecretValues(t *testing.T) {
+	enc, err := encrypt.New("0123456789abcdef0123456789abcdef", false)
+	if err != nil {
+		t.Fatalf("failed to create encrypter: %v", err)
+	}
+	ciphertext, err := enc.Encrypt("super-secret")
+	if err != nil {
+		t.Fatalf("failed to encrypt value: %v", err)
+	}
+
+	t.Run("decrypts values and leaves empty data untouched", func(t *testing.T) {
+		in := []*types.Secret{
+			{ID: 1, Identifier: "encrypted", Data: string(ciphertext)},
+			{ID: 2, Identifier: "empty", Data: ""},
+		}
+		m := &Manager{encrypter: enc}
+
+		got := m.decryptSecretValues(context.Background(), in)
+
+		if got[0].Data != "super-secret" {
+			t.Errorf("expected decrypted value %q, got %q", "super-secret", got[0].Data)
+		}
+		if got[1].Data != "" {
+			t.Errorf("expected empty value to stay empty, got %q", got[1].Data)
+		}
+		if in[0].Data != string(ciphertext) {
+			t.Errorf("input secret was mutated: %q", in[0].Data)
+		}
+	})
+
+	t.Run("withholds values that cannot be decrypted", func(t *testing.T) {
+		in := []*types.Secret{{ID: 1, Identifier: "token", Data: "not-valid-ciphertext"}}
+		m := &Manager{encrypter: enc}
+
+		got := m.decryptSecretValues(context.Background(), in)
+
+		if got[0].Identifier != "token" {
+			t.Errorf("expected identifier %q, got %q", "token", got[0].Identifier)
+		}
+		if got[0].Data != "" {
+			t.Errorf("expected undecryptable value to be withheld, got %q", got[0].Data)
+		}
+		if in[0].Data != "not-valid-ciphertext" {
+			t.Errorf("input secret was mutated: %q", in[0].Data)
+		}
+	})
+
+	t.Run("nil encrypter withholds secret values", func(t *testing.T) {
+		in := testSecrets()
+		m := &Manager{}
+
+		got := m.decryptSecretValues(context.Background(), in)
+
+		if len(got) != len(in) {
+			t.Fatalf("expected %d secrets, got %d", len(in), len(got))
+		}
+		for i, s := range got {
+			if s.Identifier != in[i].Identifier {
+				t.Errorf("secret %d: expected identifier %q, got %q", i, in[i].Identifier, s.Identifier)
+			}
+			if s.Data != "" {
+				t.Errorf("secret %q: expected value to be withheld, got %q", s.Identifier, s.Data)
+			}
+		}
+		if in[0].Data != "super-secret" {
+			t.Errorf("input secret was mutated: %q", in[0].Data)
+		}
+	})
 }
 
 func TestSecretsForExecution(t *testing.T) {

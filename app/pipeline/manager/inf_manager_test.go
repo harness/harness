@@ -24,6 +24,7 @@ import (
 	"github.com/harness/gitness/app/bootstrap"
 	"github.com/harness/gitness/app/pipeline/scheduler"
 	"github.com/harness/gitness/app/store"
+	"github.com/harness/gitness/encrypt"
 	"github.com/harness/gitness/livelog"
 	mocksse "github.com/harness/gitness/mocks/sse"
 	gitnessstore "github.com/harness/gitness/store"
@@ -91,6 +92,7 @@ type infManagerHarness struct {
 	sse        *mocksse.Streamer
 	users      *fakePrincipalStore
 	authz      *fakeAuthorizer
+	encrypter  encrypt.Encrypter
 	mgr        *Manager
 }
 
@@ -117,9 +119,10 @@ func infNewManagerHarness() *infManagerHarness {
 		authz: &fakeAuthorizer{allowed: map[string]bool{"token": true}},
 	}
 	h.sse.On("Publish", mock.Anything, mock.Anything, mock.Anything).Return()
+	h.encrypter, _ = encrypt.ProvideEncrypter(&types.Config{})
 	h.mgr = New(&types.Config{}, h.executions, h.pipelines, infURLProvider{}, h.sse, h.files, h.conv,
-		h.logs, h.logz, h.checks, h.repos, h.sched, h.secrets, h.stages, h.steps, h.users, h.authz, h.access,
-		infReporter())
+		h.logs, h.logz, h.checks, h.repos, h.sched, h.secrets, h.encrypter, h.stages, h.steps, h.users, h.authz,
+		h.access, infReporter())
 	return h
 }
 
@@ -267,6 +270,49 @@ func TestInfManager_Details(t *testing.T) {
 		h := infNewManagerHarness()
 		h.wireDetails(&types.Execution{ID: 2, RepoID: 3, PipelineID: 5, Event: enum.TriggerEventPullRequest})
 		h.secrets.secrets = []*types.Secret{{Identifier: "token", Data: "value"}}
+		details, err := h.mgr.Details(ctx, 1)
+		require.NoError(t, err)
+		require.Equal(t, "token", details.Secrets[0].Identifier)
+		require.Empty(t, details.Secrets[0].Data)
+	})
+	t.Run("pull requests do not receive decrypted values of encrypted secrets", func(t *testing.T) {
+		h := infNewManagerHarness()
+		enc, err := encrypt.New("0123456789abcdef0123456789abcdef", false)
+		require.NoError(t, err)
+		h.mgr.encrypter = enc
+		ciphertext, err := enc.Encrypt("value")
+		require.NoError(t, err)
+		h.wireDetails(&types.Execution{ID: 2, RepoID: 3, PipelineID: 5, Event: enum.TriggerEventPullRequest})
+		h.secrets.secrets = []*types.Secret{{Identifier: "token", Data: string(ciphertext)}}
+		details, err := h.mgr.Details(ctx, 1)
+		require.NoError(t, err)
+		require.Equal(t, "token", details.Secrets[0].Identifier)
+		require.Empty(t, details.Secrets[0].Data)
+	})
+	t.Run("encrypted secret values are decrypted before release", func(t *testing.T) {
+		h := infNewManagerHarness()
+		enc, err := encrypt.New("0123456789abcdef0123456789abcdef", false)
+		require.NoError(t, err)
+		h.mgr.encrypter = enc
+		ciphertext, err := enc.Encrypt("value")
+		require.NoError(t, err)
+		h.wireDetails(&types.Execution{
+			ID: 2, RepoID: 3, PipelineID: 5, After: "abc", Event: enum.TriggerEventPush, CreatedBy: testPusherID,
+		})
+		h.secrets.secrets = []*types.Secret{{Identifier: "token", Data: string(ciphertext)}}
+		details, err := h.mgr.Details(ctx, 1)
+		require.NoError(t, err)
+		require.Equal(t, "value", details.Secrets[0].Data)
+	})
+	t.Run("undecryptable secret values are withheld", func(t *testing.T) {
+		h := infNewManagerHarness()
+		enc, err := encrypt.New("0123456789abcdef0123456789abcdef", false)
+		require.NoError(t, err)
+		h.mgr.encrypter = enc
+		h.wireDetails(&types.Execution{
+			ID: 2, RepoID: 3, PipelineID: 5, After: "abc", Event: enum.TriggerEventPush, CreatedBy: testPusherID,
+		})
+		h.secrets.secrets = []*types.Secret{{Identifier: "token", Data: "not-valid-ciphertext"}}
 		details, err := h.mgr.Details(ctx, 1)
 		require.NoError(t, err)
 		require.Equal(t, "token", details.Secrets[0].Identifier)
