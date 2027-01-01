@@ -185,9 +185,9 @@ func (m *Manager) traverseAndUpsertPlugins(ctx context.Context, rc *zip.ReadClos
 			log.Warn().Err(err).Str("name", file.Name).Msg("could not open file")
 			continue
 		}
-		defer fc.Close()
 		var buf bytes.Buffer
 		_, err = io.Copy(&buf, fc) //nolint:gosec // plugin source is configured via environment variables by user
+		_ = fc.Close()
 		if err != nil {
 			log.Warn().Err(err).Str("name", file.Name).Msg("could not read file contents")
 			continue
